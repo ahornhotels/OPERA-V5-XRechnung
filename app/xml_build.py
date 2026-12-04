@@ -600,12 +600,6 @@ def pruefsummen(rechnung: dict) -> list[str]:
             "vermutlich das Netto statt des Bruttos verwendet")
     if not kopf.get("buyerreference"):
         fehler.append("BR-DE-15: BuyerReference (Leitweg-ID) fehlt")
-    if kopf.get("leitweg_udf_fehler"):
-        fehler.append(
-            f"Das Feld für die Leitweg-ID an der Kartei enthält "
-            f"„{kopf.get('leitweg_udf')}“ — {kopf['leitweg_udf_fehler']}. "
-            "Als Käuferreferenz wird der Wert deshalb nicht verwendet; für eine "
-            "Behörde ist die Rechnung damit nicht zustellbar.")
     if kopf.get("buyerreference_gekuerzt"):
         fehler.append(
             f"BT-10 war {kopf['buyerreference_gekuerzt']} Zeichen lang und wurde auf "
@@ -616,7 +610,7 @@ def pruefsummen(rechnung: dict) -> list[str]:
     # Dokument die Zeichenkette "None" — und die Vorpruefung meldete nichts.
     for feld, name in (("documentcurrencycode", "BT-5: Waehrung"),
                        ("issuedate", "BT-2: Rechnungsdatum"),
-                       ("customername", "BT-44: Name des Empfaengers"),
+                       ("customername", "BT-45/BT-44: Name des Empfaengers"),
                        ("customercityname", "BT-52: Ort des Empfaengers"),
                        ("customeridentificationcode", "BT-55: Land des Empfaengers")):
         if not str(kopf.get(feld) or "").strip():

@@ -2,13 +2,16 @@
 -- Bindvariablen: :bill_no, :resort, :leitweg_typ, :erechnung_typ
 -- Dient der Sichtpruefung durch den Anwender, bevor er versendet.
 
+-- Alternate Name (NAME_E.XCOMPANY_NAME/XLAST_NAME/XFIRST_NAME): ist er
+-- gefuellt, gilt er statt des normalen Feldes — dort steht der Name oft
+-- ohne Umlaute (Vorgabe des Hauses, 04.12.2026).
 SELECT n.name_id,
        -- NAME hat keine Spalte NAME: bei Firmen steht der Name in COMPANY,
        -- bei Personen in LAST/FIRST. LAST und FIRST sind in Anfuehrungszeichen,
        -- weil beides in Oracle auch Schluesselwoerter sind.
-       COALESCE(n.company, n.legal_company, TRIM(TRIM(n."LAST") || CASE WHEN n."FIRST" IS NOT NULL THEN ', ' || n."FIRST" END)) AS name,
-       n."FIRST"                                   AS first,
-       n.company,
+       COALESCE(NVL(n.xcompany_name, n.company), n.legal_company, TRIM(TRIM(NVL(n.xlast_name, n."LAST")) || CASE WHEN NVL(n.xfirst_name, n."FIRST") IS NOT NULL THEN ', ' || NVL(n.xfirst_name, n."FIRST") END)) AS name,
+       NVL(n.xfirst_name, n."FIRST")                     AS first,
+       NVL(n.xcompany_name, n.company) AS company,
        n.legal_company,
        n.name_type,
        n.tax1_no,

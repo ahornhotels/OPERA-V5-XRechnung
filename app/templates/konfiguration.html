@@ -86,7 +86,8 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
           <code>{{ p.mitgliedschaftstyp_leitweg or '–' }}</code> am Profil des Zahlers,
           sonst das Feld
           {% if p.udf_leitweg %}<code>{{ p.udf_leitweg }}</code>{% else %}<em>(nicht eingestellt, Stufe aus)</em>{% endif %}
-          der Firmenkartei</li>
+          der Firmenkartei <span class="klein">— dort darf auch eine gewöhnliche
+          Käuferreferenz stehen, sie wird ungeprüft übernommen</span></li>
         <li><strong>Vereinbarte Referenz</strong>: Mitgliedschaft vom Typ
           <code>{{ p.mitgliedschaftstyp_erechnung or '–' }}</code> am Profil des Zahlers</li>
         <li><strong>„XRechnung“</strong> in der Reservierung unter More Fields
@@ -107,15 +108,22 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       <span class="klein">Werte länger als 80 Zeichen werden gekürzt und vermerkt.
       Die Detailseite jeder Rechnung zeigt, welche Stufe gegriffen hat.</span>
     </div>
-    <label class="hervor">Feld der Firmenkartei mit der Leitweg-ID
+    <label class="schalter"><input type="checkbox" name="property.alternativname" value="1"
+      {{ 'checked' if cfg.property.alternativname is not defined or cfg.property.alternativname }}>
+      Alternate Name aus OPERA verwenden (<code>XCOMPANY_NAME</code>, <code>XLAST_NAME</code>,
+      <code>XFIRST_NAME</code>), wenn gefüllt{{ tipp('property.alternativname') }}
+      <span class="klein">— dort steht oft die Schreibweise mit Umlauten. Ausschalten, wenn
+      Ihr Haus das Feld für eine andere Schrift nutzt (z. B. chinesisch, kyrillisch).</span></label>
+    <label class="hervor">Feld der Firmenkartei mit Leitweg-ID oder Käuferreferenz
       {{ tipp('property.udf_leitweg') }}<input name="property.udf_leitweg" value="{{ cfg.property.udf_leitweg or '' }}"
              placeholder="z. B. UDFC05" title="UDFC01 bis UDFC40, oder leer lassen">
       <span class="klein">Benutzerdefiniertes Feld an der <strong>Firmenkartei</strong>
       (<code>UDFC01</code>–<code>UDFC40</code>). Leer lassen heißt: Die Anwendung sieht
       dort nicht nach.</span></label>
     {% if cfg.property.udf_leitweg %}
-    <p class="hinweis">Die Leitweg-ID wird zurzeit aus
-      <strong>{{ cfg.property.udf_leitweg }}</strong> gelesen.</p>
+    <p class="hinweis">Leitweg-ID oder Käuferreferenz werden zurzeit aus
+      <strong>{{ cfg.property.udf_leitweg }}</strong> gelesen und unverändert als
+      BT-10 übernommen.</p>
     {% else %}
     <p class="fehler">Zurzeit ist kein Feld eingestellt — eine Leitweg-ID an der
       Firmenkartei wird nicht gelesen.</p>
@@ -194,7 +202,12 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       Debitorenkonto ausgecheckt wurde — diese Rechnungen sind nicht bezahlt,
       sondern stehen beim Debitor offen. Leer lassen, wenn nicht gewünscht.</span></label>
     <label class="hervor">Erlaubte Empfänger (Komma; leer = keine Beschränkung)
-      {{ tipp('mail.erlaubte_empfaenger') }}<input name="mail.erlaubte_empfaenger" value="{{ cfg.mail.erlaubte_empfaenger|join(', ') }}">
+      {{ tipp('mail.erlaubte_empfaenger') }}<input name="mail.erlaubte_empfaenger" value="{{ cfg.mail.erlaubte_empfaenger|join(', ') }}"
+        placeholder="z. B. @ihr-hotel.de, buchhaltung@firma.de">
+      {% if cfg.mail.erlaubte_empfaenger|map('lower')|list == ['@beispiel.de'] %}
+      <span class="klein"><strong>Hier steht noch der Beispielwert „@beispiel.de“ aus der Vorlage.</strong>
+      Damit geht keine Rechnung an einen Kunden. Die eigene Domain eintragen oder das Feld leeren.</span>
+      {% endif %}
       <span class="klein">Solange hier etwas steht, geht keine Mail an eine andere
       Adresse — auch nicht aus der Automatik. Erst leeren, wenn der Versand an
       echte Kunden freigegeben ist.</span></label>

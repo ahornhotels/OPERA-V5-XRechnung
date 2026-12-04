@@ -183,6 +183,12 @@
           nicht ausreichend.</span>
         {% else %}<span class="klein">— {{ quelle }}</span>{% endif %}
       </dd>
+      {% if daten.header.leitweg_verdacht %}<dt></dt><dd><span class="pruefung">{{ daten.header.leitweg_verdacht }}</span></dd>{% endif %}
+      <dt>USt-IdNr. Käufer (BT-48)</dt>
+      <dd>{% if daten.header.customervatid %}{{ daten.header.customervatid }}
+          <span class="klein">— aus NAME_E.TAX1_NO des Profils</span>
+        {% elif daten.header.customervatid_hinweis %}<span class="pruefung">{{ daten.header.customervatid_hinweis }}</span>
+        {% else %}<span class="klein">nicht angegeben (TAX1_NO leer)</span>{% endif %}</dd>
       {% endif %}
       <dt>Firmenbezug</dt><dd>
         {% if satz.firmenbezug == 'EMPFAENGER' %}Der Rechnungsempfänger ist eine Firma

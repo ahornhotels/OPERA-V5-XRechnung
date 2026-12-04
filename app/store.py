@@ -68,6 +68,48 @@ STATUS_NAMEN = {
 }
 STATUS_REIHE = ["neu", "pruefung", "bereit", "gesendet", "fehler", "ignoriert"]
 
+# Eigene Kategorie der Uebersicht, KEIN Status: Rechnungen unter dem
+# Mindestbetrag stehen mit Status 'pruefung' in der Arbeitsliste (die
+# Automatik versendet sie nicht), werden aber in einem eigenen Reiter gezeigt
+# statt zwischen den echten Sichtpruefungen. Erkannt am Hinweistext, den
+# ablauf.unter_mindestbetrag schreibt.
+MINDESTBETRAG = "mindestbetrag"
+MINDESTBETRAG_TEXT = "Unter Mindestbetrag"
+STATUS_NAMEN_ANZEIGE = dict(STATUS_NAMEN, **{MINDESTBETRAG: "Unter Mindestbetrag"})
+REITER_REIHE = ["neu", "pruefung", MINDESTBETRAG, "bereit", "gesendet", "fehler", "ignoriert"]
+
+
+_UMLAUTE = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("Ä", "Ae"), ("Ö", "Oe"),
+            ("Ü", "Ue"), ("ß", "ss"))
+
+
+def umlaut_varianten(begriff: str) -> list[str]:
+    """Der Suchbegriff, dazu mit Umlauten ersetzt und mit Umlauten
+    eingesetzt — "Mueller" findet "Müller" und umgekehrt."""
+    aus, ein = begriff, begriff
+    for u, e in _UMLAUTE:
+        aus = aus.replace(u, e)
+        if u != "ß":
+            ein = ein.replace(e, u).replace(e.upper(), u.upper())
+    return list(dict.fromkeys([begriff, aus, ein]))
+
+
+def _nur_mindestbetrag(fehler: str | None) -> bool:
+    """Ist "unter Mindestbetrag" der EINZIGE Grund? Mit weiteren Gruenden
+    (Firma an der Reservierung, kein Land …) bleibt die Rechnung im Reiter
+    "Pruefung" — dort wird sie ernsthaft angesehen, nicht als Kleinbetrag
+    abgehakt. Die Gruende trennt ablauf.TRENNER (" · ")."""
+    teile = [t.strip() for t in (fehler or "").split(" · ") if t.strip()]
+    return bool(teile) and all(t.startswith(MINDESTBETRAG_TEXT) for t in teile)
+
+
+def kategorie(satz: dict) -> str:
+    """Der Reiter, unter dem eine Rechnung in der Uebersicht steht."""
+    status = (satz.get("status") or "").strip()
+    if status == "pruefung" and _nur_mindestbetrag(satz.get("fehler")):
+        return MINDESTBETRAG
+    return status
+
 
 def status_name(wert: str | None) -> str:
     return STATUS_NAMEN.get((wert or "").strip(), (wert or "").strip())
@@ -236,7 +278,7 @@ SORTIERBAR = {
 
 def liste(status: str | None = None, limit: int = 300,
           sortieren: str = "", richtung: str = "", suche: str = "",
-          ab_datum: str = "", bis_datum: str = "") -> list[dict]:
+          ab_datum: str = "", bis_datum: str = "", reiter: bool = False) -> list[dict]:
     """ab_datum / bis_datum (JJJJ-MM-TT): nur Rechnungen mit Rechnungsdatum
     ab bzw. bis einschliesslich diesem Tag — fuer die Anzeige "letzte N Tage"
     und den Zeitraum von/bis. Leer: keine Grenze."""
@@ -251,7 +293,15 @@ def liste(status: str | None = None, limit: int = 300,
         # der letzte Tag sonst heraus.
         bedingungen.append("substr(issuedate, 1, 10) <= ?")
         args.append(bis_datum)
-    if status:
+    # Die Reiter der Uebersicht (reiter=True) trennen "Unter Mindestbetrag"
+    # von "Pruefung". Interne Aufrufer (Aufraeumen, Texte angleichen) sehen
+    # weiter JEDE Rechnung im Status pruefung.
+    nur_mb = f"(IFNULL(fehler, '') LIKE '{MINDESTBETRAG_TEXT}%' AND fehler NOT LIKE '% · %')"
+    if status == MINDESTBETRAG:
+        bedingungen.append(f"status = 'pruefung' AND {nur_mb}")
+    elif status == "pruefung" and reiter:
+        bedingungen.append(f"status = 'pruefung' AND NOT {nur_mb}")
+    elif status:
         bedingungen.append("status = ?")
         args.append(status)
     begriff = (suche or "").strip()
@@ -261,8 +311,12 @@ def liste(status: str | None = None, limit: int = 300,
         # sucht, selten — deshalb ueberall LIKE.
         felder = ("CAST(bill_no AS TEXT)", "invoice_no", "kunde",
                   "empfaenger", "buyerreference")
-        bedingungen.append("(" + " OR ".join(f"{f} LIKE ?" for f in felder) + ")")
-        args += [f"%{begriff}%"] * len(felder)
+        # Auch in der anderen Schreibweise: Die Liste zeigt seit 1.5.4 den
+        # Alternate Name ("Müller"), in OPERA steht oft "Mueller".
+        varianten = umlaut_varianten(begriff)
+        bedingungen.append("(" + " OR ".join(f"{f} LIKE ?" for f in felder
+                                             for _ in varianten) + ")")
+        args += [f"%{v}%" for _ in felder for v in varianten]
     if bedingungen:
         sql += " WHERE " + " AND ".join(bedingungen)
     spalte = SORTIERBAR.get(sortieren or "")

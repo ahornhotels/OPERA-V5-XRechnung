@@ -214,7 +214,8 @@
       {% if r.leitweg_id %}<br>Leitweg {{ r.leitweg_id }}{% endif %}
     </td>
     <td class="zahl">{{ '%.2f'|format(r.total_net or 0) }}</td>
-    <td class="zahl">{{ '%.2f'|format(r.total_gross or 0) }}</td>
+    <td class="zahl">{{ '%.2f'|format(r.total_gross or 0) }}
+      {% if r.fehler and 'indestbetrag' in r.fehler %}<br><span class="klein pruefung">unter Mindestbetrag</span>{% endif %}</td>
     <td class="klein">{{ r.empfaenger or '—' }}</td>
     <td><span class="status {{ r.status }}">{{ status_namen.get(r.status, r.status) }}</span>
         {# Rot nur fuer echte Fehler. In der Sichtpruefung steht hier der GRUND

@@ -5,11 +5,14 @@
 -- Alle Zugriffe ueber Indizes: NAME_PK, NAME_ADRESS_UNIQUE (NAME_ID,
 -- PRIMARY_YN), ACCOUNT_NAMEID_NDX (NAME_ID, RESORT).
 
+-- Alternate Name (NAME_E.XCOMPANY_NAME/XLAST_NAME/XFIRST_NAME): ist er
+-- gefuellt, gilt er statt des normalen Feldes — dort steht der Name oft
+-- ohne Umlaute (Vorgabe des Hauses, 04.12.2026).
 SELECT n.name_id,
        n.name_type,
-       COALESCE(n.company,
-                TRIM(TRIM(n."LAST") || CASE WHEN n."FIRST" IS NOT NULL
-                                            THEN ', ' || n."FIRST" END))   AS name,
+       COALESCE(NVL(n.xcompany_name, n.company),
+                TRIM(TRIM(NVL(n.xlast_name, n."LAST")) || CASE WHEN NVL(n.xfirst_name, n."FIRST") IS NOT NULL
+                                            THEN ', ' || NVL(n.xfirst_name, n."FIRST") END))   AS name,
        n.legal_company,
        a.address1,
        a.address2,
