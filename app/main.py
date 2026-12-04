@@ -287,6 +287,19 @@ def _datum(wert) -> str:
     return ""
 
 
+
+def reiter_reihe(cfg: dict, zaehler: dict, status: str = "") -> list[str]:
+    """Die Reiter der Uebersicht. "Unter Mindestbetrag" nur, wenn ein
+    Mindestbetrag eingestellt ist oder dort noch Rechnungen liegen."""
+    try:
+        grenze = float((cfg.get("auswahl") or {}).get("mindestbetrag_brutto") or 0)
+    except (TypeError, ValueError):
+        grenze = 0
+    return [s for s in store.REITER_REIHE
+            if s != store.MINDESTBETRAG or grenze > 0
+            or zaehler.get(store.MINDESTBETRAG) or status == store.MINDESTBETRAG]
+
+
 @app.get("/", response_class=HTMLResponse)
 def uebersicht(request: Request, status: str = "", meldung: str = "",
                      sortieren: str = "", richtung: str = "", suche: str = "",
@@ -315,7 +328,7 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
     bis_datum = ""
     if zeitraum_gesetzt and not suche:
         ab_datum, bis_datum = von, bis
-    alle = store.liste(status or None, sortieren=sortieren, richtung=richtung, suche=suche,
+    alle = store.liste(status or None, reiter=True, sortieren=sortieren, richtung=richtung, suche=suche,
                        ab_datum=ab_datum, bis_datum=bis_datum, limit=ANZEIGE_HOECHSTENS)
 
     # Die Suche geht ueber die Arbeitsliste UND ueber OPERA. Sonst waere eine
@@ -335,7 +348,8 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
                   and (not bis_datum or (r.get("issuedate") or "")[:10] <= bis_datum)]
     zaehler = {"": len(im_fenster)}
     for r in im_fenster:
-        zaehler[r.get("status") or ""] = zaehler.get(r.get("status") or "", 0) + 1
+        k = store.kategorie(r)
+        zaehler[k] = zaehler.get(k, 0) + 1
     if suche and any(z.isdigit() for z in suche):
         try:
             in_opera = [dict(r, bekannt=int(r["bill_no"]) in bekannt)
@@ -365,7 +379,10 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
         fenster_param=urlencode([(k, v) for k, v in (("von", von), ("bis", bis)) if v])
                       if zeitraum_gesetzt else
                       (f"tage={tage_wert}" if tage is not None else ""),
-        status_namen=store.STATUS_NAMEN, status_reihe=store.STATUS_REIHE,
+        status_namen=store.STATUS_NAMEN_ANZEIGE,
+        # Der Reiter "Unter Mindestbetrag" nur, wenn ein Mindestbetrag
+        # eingestellt ist oder dort noch Rechnungen liegen.
+        status_reihe=reiter_reihe(cfg, zaehler, status),
         sortieren=sortieren if sortieren in store.SORTIERBAR else "",
         richtung=("auf" if (richtung or "").lower() == "auf" else "ab"),
         ohne_adresse=ohne_adresse,
@@ -1125,7 +1142,8 @@ SCHALTER = (("datenbank", "thick_mode"), ("mail", "aktiv"),
             ("automatik", "city_ledger_versenden"),
             ("automatik", "empfaenger_automatisch"),
             ("validierung", "aktiv"), ("validierung", "pflicht"),
-            ("update", "aktiv"), ("server", "netzfilter_aktiv"), ("bericht", "aktiv"))
+            ("update", "aktiv"), ("server", "netzfilter_aktiv"), ("bericht", "aktiv"),
+            ("property", "alternativname"))
 
 
 @app.post("/konfiguration")

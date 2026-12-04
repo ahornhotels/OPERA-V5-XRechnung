@@ -84,6 +84,16 @@ def hinweis_weg(vorher: str | None, hinweis: str) -> str | None:
 BASE = pfade.PROGRAMM
 
 
+HINWEIS_MINDESTBETRAG = "Unter Mindestbetrag"
+
+
+def unter_mindestbetrag(brutto: float, grenze: float) -> str:
+    """Der Grund in der Sichtpruefung. Beginnt immer mit
+    HINWEIS_MINDESTBETRAG — daran erkennt die Liste das Kennzeichen."""
+    return (f"{HINWEIS_MINDESTBETRAG} ({brutto:.2f} € < {grenze:.2f} €) — "
+            "wird nicht automatisch versendet")
+
+
 def zur_pruefung(bill_no: int, grund: str) -> None:
     """Einen Beleg in die Sichtpruefung legen und den Grund DAZUschreiben.
 
@@ -344,10 +354,13 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
         # unsichtbar, in keinem Status, und in der Aufstellung unter einer
         # Regel gezaehlt, die niemand gesetzt hat. Der Zweig weiter unten, der
         # ihn sichtbar zuruecklegen sollte, war damit nie erreichbar.
+        #
+        # Seit 1.5.4 fallen Kleinbetraege nicht mehr heraus: Sie stehen in der
+        # Liste, gekennzeichnet "Unter Mindestbetrag", in der Sichtpruefung —
+        # die Automatik versendet sie nicht, von Hand geht es.
         brutto = float(r.get("total_gross") or 0)
-        if brutto > 0 and brutto < float(s.get("mindestbetrag_brutto") or 0):
-            zahlen["zu_klein"] += 1
-            continue
+        grenze = float(s.get("mindestbetrag_brutto") or 0)
+        zu_klein = 0 < brutto < grenze
         satz = {
             "bill_no": int(r["bill_no"]),
             "resort": cfg["property"]["resort"],
@@ -378,6 +391,12 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
             if ohne_land:
                 zur_pruefung(satz["bill_no"], "Am Empfängerprofil ist kein Land gepflegt — Inland prüfen")
                 store.protokoll("pruefung", "kein Land am Profil", bill_no=satz["bill_no"])
+                in_pruefung = True
+            if zu_klein:
+                grund = unter_mindestbetrag(brutto, grenze)
+                zur_pruefung(satz["bill_no"], grund)
+                store.protokoll("pruefung", grund, bill_no=satz["bill_no"])
+                zahlen["zu_klein"] += 1
                 in_pruefung = True
             gruende = belegart_gruende(cfg, r, tse_im_haus)
             # "Vor der Umstellung" heisst: VOR dem Tag der Umstellung, oder am
@@ -618,7 +637,8 @@ def aufnehmen(cfg: dict, bill_no: int) -> str:
     if satz["total_gross"] <= 0:
         gruende.append(f"Gesamtbetrag {satz['total_gross']:.2f}")
     elif satz["total_gross"] < float(s.get("mindestbetrag_brutto") or 0):
-        gruende.append(f"Gesamtbetrag unter dem Mindestbetrag ({satz['total_gross']:.2f})")
+        gruende.append(unter_mindestbetrag(satz["total_gross"],
+                                           float(s.get("mindestbetrag_brutto") or 0)))
     # Aus der Suche kommt jeder Beleg, auch ein stornierter, eine Kopie oder
     # eine interne Umbuchung — dieselben Regeln wie beim Einlesen.
     # Ob eine fehlende TSE-Nummer ein Befund ist, weiss erst das Einlesen.
@@ -675,7 +695,7 @@ def bericht(z: dict) -> str:
         teile.append(f"{z['pruefung']} zur Sichtprüfung")
     for schluessel, text in (("ohne_firmenbezug", "ohne Firmenbezug"),
                              ("ausland", "ausländischer Empfänger"),
-                             ("zu_klein", "unter dem Mindestbetrag"),
+                             ("zu_klein", "unter dem Mindestbetrag (in der Sichtprüfung)"),
                              ("nullbeleg", "Nullbeleg"),
                              ("ausgeschlossen", "am Profil ausgeschlossen"),
                              ("ohne_kennzeichen", "ohne E-Rechnungs-Kennzeichen"),
@@ -910,6 +930,7 @@ def buyerreference_vorschlaege(kopf: dict) -> list[dict]:
     der Detailseite. Der Anwender soll sehen, was da ist, statt raten zu
     muessen, was die Kette gewaehlt hat."""
     felder = (("leitweg_id_vorhanden", "Leitweg-ID der Behörde"),
+              ("kartei_referenz", "Käuferreferenz aus dem Feld der Firmenkartei"),
               ("buyer_reference1", "Buyer Reference1 an der Reservierung"),
               ("externe_referenz", "External Reference an der Reservierung"),
               ("kundenreferenz", "Custom Ref. an der Reservierung (manchmal Portalnummer)"),

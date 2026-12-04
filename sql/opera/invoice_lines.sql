@@ -102,8 +102,8 @@ SELECT z.trx_no,
                NVL(ft.original_room, ft.room)                 AS gast_zimmer,
                -- Wie im Rechnungskopf: Nachname, Vorname — und OHNE Rueckfall
                -- auf die Firma, dort stehen bei Gruppen Kuerzel wie GRO020926.
-               TRIM(TRIM(g."LAST") || CASE WHEN g."FIRST" IS NOT NULL
-                                           THEN ', ' || g."FIRST" END) AS gast_name,
+               TRIM(TRIM(NVL(g.xlast_name, g."LAST")) || CASE WHEN NVL(g.xfirst_name, g."FIRST") IS NOT NULL
+                                           THEN ', ' || NVL(g.xfirst_name, g."FIRST") END) AS gast_name,
                TO_CHAR(rn.begin_date, 'YYYY-MM-DD')           AS gast_beginn,
                TO_CHAR(rn.end_date,   'YYYY-MM-DD')           AS gast_ende,
                ft.resv_name_id,

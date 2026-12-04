@@ -49,7 +49,8 @@ zweiten Haus anders sein wird als hier.
 | `mitgliedschaftstyp_erechnung` | Kennzeichnet übrige Firmenkunden, die eine E-Rechnung bekommen sollen |
 | `udf_mail_profil` | **Feld mit der Versand-Mailadresse am Profil des Rechnungsempfängers** (`UDFC01`–`UDFC40`, bei einer Firmenrechnung also an der Firmenkartei). Gilt, wenn das Mailfeld an der Reservierung leer ist; dann geht die Rechnung an die Adresse hier. Ein gefülltes, aber unbrauchbares Feld führt zur Sichtprüfung. Darf nicht das Leitweg-Feld sein. Leer: nicht benutzt |
 | `udf_mail_reservierung` | **Feld mit der Versand-Mailadresse an der Reservierung** (`UDFC01`–`UDFC40`). **Hat Vorrang:** Steht hier eine Adresse, geht die Rechnung dorthin, auch wenn das Mailfeld am Profil gefüllt ist. Ist **mindestens eines** der beiden Mailfelder eingestellt und **keines gefüllt**, wählt die Anwendung nicht selbst, sondern legt die Rechnung zur Sichtprüfung vor — mit allen Adressen an Profil und Reservierung, auch denen des Gastes. Sind beide leer eingestellt, gilt die bisherige automatische Auswahl |
-| `udf_leitweg` | **Benutzerdefiniertes Feld der FIRMENkartei mit der Leitweg-ID** (`UDFC01`–`UDFC40`). Mitgliedschaften taugen dafür nicht: OPERA bietet sie nur an der Individualkartei an. Leer schaltet die Stufe ab |
+| `udf_leitweg` | **Benutzerdefiniertes Feld der FIRMENkartei mit der Leitweg-ID oder einer festen Käuferreferenz** (`UDFC01`–`UDFC40`). Der Inhalt geht seit 1.5.4 ungeprüft als BT-10 hinaus; die Detailseite zeigt, ob er wie eine Leitweg-ID aufgebaut ist. Mitgliedschaften taugen dafür nicht: OPERA bietet sie nur an der Individualkartei an. Leer schaltet die Stufe ab |
+| `alternativname` | **Alternate Name aus OPERA verwenden** (`NAME_E.XCOMPANY_NAME`, `XLAST_NAME`, `XFIRST_NAME`), wenn gefüllt — für Käufername (BT-44/45), Gastname, Liste, Suche, Detailseite und Zahlungsanforderung. Beim Käufernamen und in der Liste nur, wenn der Name auf dem Beleg der Name dieses Profils ist. Vorgabe `true`; ausschalten, wenn das Feld eine andere Schrift trägt |
 | `udf_erechnung` | Benutzerdefiniertes Feld als E-Rechnungs-Kennzeichen. Leer schaltet ab |
 | `udf_erechnung_bedeutung` | Was ein Eintrag dort bedeutet: `schliesst_aus` (Vorgabe) nimmt gekennzeichnete Karteien heraus, `erlaubt` nimmt nur gekennzeichnete auf. `erlaubt` ist erst praktikabel, wenn jemand die Karteien gepflegt hat — sonst geht gar nichts hinaus |
 
@@ -69,7 +70,7 @@ zweiten Haus anders sein wird als hier.
 | `absender`, `absender_name` | Absender der Rechnungsmail |
 | `bcc` | **Blindkopie bei jeder verschickten Rechnung.** Der Nachweis, dass sie hinausging |
 | `bcc_city_ledger` | Zweite Blindkopie nur für Rechnungen über das Debitorenkonto — die gehen die Debitorenbuchhaltung an |
-| `erlaubte_empfaenger` | **Sicherheitsnetz: Solange hier etwas steht, geht keine Mail an eine andere Adresse.** Zu Beginn die eigenen Domains, erst leeren, wenn wirklich an Kunden versendet wird |
+| `erlaubte_empfaenger` | **Sicherheitsnetz: Solange hier etwas steht, geht keine Mail an eine andere Adresse.** Zu Beginn die eigenen Domains (z. B. `@ihr-hotel.de`), erst leeren, wenn wirklich an Kunden versendet wird. Vorgabe leer; bis 1.5.2 stand hier der Beispielwert `@beispiel.de` |
 | `betreff`, `text` | Vorlagen mit `{bill_no}`, `{issuedate}`, `{absender_name}`. Der Absatz zu § 14c UStG sollte stehen bleiben |
 | `betreff_gutschrift`, `text_gutschrift` | Dasselbe für Gutschriften (Typ 381). Zusätzlich `{bezug}`: „ zur Rechnung 1234 vom 2026-10-29“, wenn die berichtigte Rechnung eindeutig erkannt ist, sonst leer |
 | `pdf_ordner`, `pdf_muster` | Wo die Folio-PDFs liegen, falls OPERA sie ablegt. Leer heißt: nur das XML geht mit |
@@ -86,7 +87,7 @@ zweiten Haus anders sein wird als hier.
 | `reservierungsfirma_pruefen` | Und sie zur Sichtprüfung vorlegen, statt automatisch zu versenden. **Dringend anlassen:** Dort zahlt oft eine Privatperson |
 | `nur_inland` | Ausländische Empfänger auslassen |
 | `inlandskennzeichen` | Welches Länderkennzeichen als Inland gilt |
-| `mindestbetrag_brutto` | Kleinbeträge auslassen |
+| `mindestbetrag_brutto` | Kleinbeträge (brutto, über 0 und unter dem Wert) werden eingelesen, in der Liste als „unter Mindestbetrag“ gekennzeichnet und in die Sichtprüfung gelegt; die Automatik versendet sie nicht, von Hand geht es. 0 = keine Grenze |
 | `anzahlung_status` | **Wie OPERA einen Anzahlungsbeleg kennzeichnet.** `FOLIO$_TAX.STATUS` kennt nur `OK`, `DEPOSIT`, `VOID`, `ZERO` — englisch auch in deutschen Installationen. Davon hängt ab, ob eine Schlussrechnung mit Kopfbetrag 0,00 als gedeckt erkannt oder als Nullbeleg zurückgelegt wird |
 | `anzahlungscodes` | **Zusätzliche** Umsatzcodes, leer ist der Normalfall. Nur nötig, wenn ein Haus Anzahlungen als Umbuchung *innerhalb* desselben Belegs führt statt als eigenen Beleg. Welche Codes vorkommen, zeigt die Konfigurationsseite auf Knopfdruck |
 

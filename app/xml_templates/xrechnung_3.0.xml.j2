@@ -96,6 +96,15 @@
         <cbc:PostalZone>{{ header.customerpostalzone }}</cbc:PostalZone>
         <cac:Country><cbc:IdentificationCode>{{ header.customeridentificationcode }}</cbc:IdentificationCode></cac:Country>
       </cac:PostalAddress>
+      {# BT-48: USt-IdNr. des Kaeufers aus NAME.TAX1_NO, nur mit Laenderkennung
+         (opera.kaeufer_ustid). UBL-Reihenfolge: nach PostalAddress, vor
+         PartyLegalEntity. #}
+      {% if header.customervatid %}
+      <cac:PartyTaxScheme>
+        <cbc:CompanyID>{{ header.customervatid }}</cbc:CompanyID>
+        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
+      </cac:PartyTaxScheme>
+      {% endif %}
       <cac:PartyLegalEntity>
         <cbc:RegistrationName>{{ (header.customerregistrationname or header.customername) }}</cbc:RegistrationName>
       </cac:PartyLegalEntity>

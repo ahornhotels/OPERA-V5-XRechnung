@@ -9,10 +9,13 @@
 -- Personen in LAST/FIRST. Beide Spalten stehen in Anfuehrungszeichen, weil
 -- LAST und FIRST in Oracle auch Schluesselwoerter sind.
 
-SELECT COALESCE(n.company,
+-- Alternate Name (NAME_E.XCOMPANY_NAME/XLAST_NAME/XFIRST_NAME): ist er
+-- gefuellt, gilt er statt des normalen Feldes — dort steht der Name oft
+-- ohne Umlaute (Vorgabe des Hauses, 04.12.2026).
+SELECT COALESCE(NVL(n.xcompany_name, n.company),
                 n.legal_company,
-                TRIM(TRIM(n."LAST") || CASE WHEN n."FIRST" IS NOT NULL
-                                            THEN ', ' || n."FIRST" END))   AS name,
+                TRIM(TRIM(NVL(n.xlast_name, n."LAST")) || CASE WHEN NVL(n.xfirst_name, n."FIRST") IS NOT NULL
+                                            THEN ', ' || NVL(n.xfirst_name, n."FIRST") END))   AS name,
        n.name_type
   FROM @SCHEMA@.name n
  WHERE n.name_id = :name_id
