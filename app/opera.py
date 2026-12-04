@@ -43,10 +43,29 @@ def _schema(cfg: dict | None = None) -> str:
     return roh
 
 
+# Der Alternate Name (NAME_E.X…) steht in den Abfragen als
+# NVL(n.xcompany_name, n.company). Ist der Schalter
+# property.alternativname aus, wird daraus wieder n.company — fuer Haeuser,
+# die das Feld fuer eine andere Schrift nutzen (z. B. chinesisch, kyrillisch).
+_ALTERNATIV = re.compile(
+    r'NVL\((\w+)\.x(?:company_name|last_name|first_name), (\1\.(?:company|"LAST"|"FIRST"))\)')
+
+
+def alternativname_an(cfg: dict | None = None) -> bool:
+    try:
+        p = (cfg or config.laden()).get("property") or {}
+    except Exception:
+        return True
+    return bool(p.get("alternativname", True))
+
+
 def _sql(name: str, cfg: dict | None = None) -> str:
     if name not in _cache:
         _cache[name] = (SQL_DIR / name).read_text(encoding="utf-8")
-    return _cache[name].replace("@SCHEMA@", _schema(cfg))
+    sql = _cache[name].replace("@SCHEMA@", _schema(cfg))
+    if not alternativname_an(cfg):
+        sql = _ALTERNATIV.sub(r"\2", sql)
+    return sql
 
 
 # Aeltere OPERA-Versionen ohne FOLIO$_TAX.DOCUMENT_TYPE und COMPANY_NAME
@@ -340,7 +359,7 @@ def kandidaten(cfg: dict, tage: int | None = None) -> list[dict]:
     """Rechnungen der letzten n Tage samt Kennzeichen. Zeitraum und Obergrenze
     stehen in der Konfiguration und lassen sich beim Einlesen uebersteuern."""
     s = cfg.get("auswahl") or {}
-    return db.abfrage(_mit_anzahlungscodes(_mit_firmenprofilen(_mit_udf(_sql("invoice_list.sql", cfg),
+    return alternativname_zeilen(cfg, db.abfrage(_mit_anzahlungscodes(_mit_firmenprofilen(_mit_udf(_sql("invoice_list.sql", cfg),
                               (cfg.get("property") or {}).get("udf_erechnung", "")), cfg), cfg), {
         "days": int(tage if tage is not None else s.get("zeitraum_tage", 30)),
         "resort": cfg["property"]["resort"],
@@ -351,7 +370,7 @@ def kandidaten(cfg: dict, tage: int | None = None) -> list[dict]:
         # SINNVOLLEN Zeilen wirkt und nicht auf alle Rechnungen des Hauses.
         "nur_firmen": "J" if (cfg.get("automatik") or {}).get("nur_mit_firmenbezug", True) else "N",
         "anzahlung_status": anzahlung_status(cfg),
-    })
+    }))
 
 
 def folio(cfg: dict | None, bill_no: int) -> int | None:
@@ -420,13 +439,13 @@ def suchen(cfg: dict, begriff: str) -> list[dict]:
     if not begriff:
         return []
     nur_ziffern = begriff.isdigit() and len(begriff) <= 18
-    return db.abfrage(_mit_firmenprofilen(_sql("invoice_suche.sql", cfg), cfg), {
+    return alternativname_zeilen(cfg, db.abfrage(_mit_firmenprofilen(_sql("invoice_suche.sql", cfg), cfg), {
         "resort": cfg["property"]["resort"],
         "bill_no": int(begriff) if nur_ziffern else None,
         # INVOICE_NO ist in OPERA eine ZAHL. Als Text gebunden liess ein
         # Begriff wie "RE-1400003" die ganze Suche mit ORA-01722 scheitern.
         "invoice_no": int(begriff) if nur_ziffern else None,
-    })
+    }))
 
 
 # Erlaubte benutzerdefinierte Felder. Der Name geht in den Abfragetext, nicht
@@ -957,9 +976,9 @@ def gastzeile(kopf: dict, p: dict) -> dict:
 
 # Eine Leitweg-ID ist aufgebaut als Grobadressierung, optionale
 # Feinadressierung und zweistellige Pruefziffer, getrennt durch Bindestriche,
-# hoechstens 46 Zeichen. Geprueft wird das, weil das Traegerfeld an der Kartei
-# ein Freitextfeld ist — daneben steht eines, in das heute "BLACKLIST" getippt
-# wird. Was dort landet, geht sonst ungeprueft als Behoerdenadresse hinaus.
+# hoechstens 46 Zeichen. Bis 1.5.3 sperrte das alles andere aus dem Feld der
+# Firmenkartei; seit 1.5.4 darf dort auch eine gewoehnliche Kaeuferreferenz
+# stehen. Das Muster entscheidet nur noch, wie die Herkunft angezeigt wird.
 LEITWEG_MUSTER = re.compile(r"^\d{2,12}(-[0-9A-Za-z]{1,30})?-\d{2}$")
 
 
@@ -1127,6 +1146,10 @@ def kaeuferreferenz(kopf: dict, p: dict, bill_no: int) -> dict:
                 kopf["buyerreference_gekuerzt"] = gekuerzt
         elif kopf.get("leitweg_id_vorhanden"):
             kopf["buyerreference_quelle"] = "Leitweg-ID"
+        elif gleich("kartei_referenz"):
+            kopf["buyerreference_quelle"] = (
+                f"Feld {(p.get('udf_leitweg') or '').upper()} der Firmenkartei "
+                "(Käuferreferenz, kein Aufbau einer Leitweg-ID)")
         elif gleich("reservierungsnummer"):
             # Unsere Nummer, nicht seine — deshalb ausdruecklich als Ersatzwert.
             kopf["buyerreference_quelle"] = "Ersatzwert: Reservierungsnummer"
@@ -1311,8 +1334,75 @@ def _vergleich(wert) -> str:
     return _nur_text(wert).casefold()
 
 
+def alternativname(wert, normal, alternativ) -> str:
+    """Den Alternate Name (NAME_E.X…) statt des Namens, wenn er gefuellt ist
+    und der Name auf dem Beleg DIESER Name des Profils ist. OPERA fuehrt den
+    normalen Namen oft ohne Umlaute; die richtige Schreibweise steht dann im
+    Alternate Name (Vorgabe des Hauses, 04.12.2026).
+
+    Nur bei Gleichheit (ohne Gross-/Kleinschreibung und Leerraum): Der Name
+    auf dem Beleg ist oft eine ANDERE Firma als das Profil — die bekaeme sonst
+    den Namen des Profils."""
+    alt = _nur_text(alternativ)
+    if alt and _nur_text(wert) and _vergleich(wert) == _vergleich(normal):
+        return alt
+    return wert
+
+
+def alternativname_zeilen(cfg: dict | None, zeilen: list[dict]) -> list[dict]:
+    """Liste und Suche: Firmennamen der Zeilen auf den Alternate Name."""
+    if not alternativname_an(cfg):
+        return zeilen
+    for z in zeilen or []:
+        normal, alt = z.get("profil_company"), z.get("profil_xcompany")
+        if not _nur_text(alt):
+            continue
+        for feld in ("company_name", "payee_name", "kunde"):
+            if feld in z:
+                z[feld] = alternativname(z.get(feld), normal, alt)
+    return zeilen
+
+
+def alternativname_kopf(kopf: dict) -> dict:
+    """Rechnungskopf: BT-44/BT-45 auf den Alternate Name des Zahlerprofils.
+    Firma ueber XCOMPANY_NAME; Person ueber XLAST_NAME/XFIRST_NAME, wenn der
+    Name auf dem Beleg "Nachname, Vorname", "Vorname Nachname" oder nur der
+    Nachname ist. Danach gilt der Alternate Name auch als Firma des Profils —
+    die Pruefung fuer NAME2/NAME3 in empfaengername() vergleicht dagegen."""
+    xfirma = _nur_text(kopf.get("kunde_xcompany"))
+    if xfirma:
+        ersetzt = False
+        for feld in ("customername", "customerregistrationname"):
+            neu = alternativname(kopf.get(feld), kopf.get("kunde_company"), xfirma)
+            ersetzt = ersetzt or neu != kopf.get(feld)
+            kopf[feld] = neu
+        # Nur wenn ersetzt wurde: Sonst steht im Namen weiter COMPANY (etwa
+        # "Mueller GmbH Werk Nord"), und NAME2/NAME3 wuerden nicht mehr
+        # angehaengt, weil "Müller GmbH" darin nicht vorkommt.
+        if ersetzt:
+            kopf["kunde_company"] = xfirma
+        return kopf
+    last, first = _nur_text(kopf.get("kunde_last")), _nur_text(kopf.get("kunde_first"))
+    xlast = _nur_text(kopf.get("kunde_xlast")) or last
+    xfirst = _nur_text(kopf.get("kunde_xfirst")) or first
+    if not last or (xlast == last and xfirst == first):
+        return kopf
+    formen = [(f"{last}, {first}", f"{xlast}, {xfirst}"),
+              (f"{first} {last}", f"{xfirst} {xlast}"),
+              (last, xlast)] if first else [(last, xlast)]
+    for feld in ("customername", "customerregistrationname"):
+        for normal, alt in formen:
+            neu = alternativname(kopf.get(feld), normal, alt)
+            if neu != kopf.get(feld):
+                kopf[feld] = neu
+                break
+    return kopf
+
+
 def empfaengername(kopf: dict) -> dict:
-    """BT-44/BT-45: NAME2 und NAME3 des Profils an den Empfaengernamen haengen.
+    """BT-45 (Handelsname, cac:PartyName, kopf['customername']) und BT-44
+    (rechtlicher Name, cac:PartyLegalEntity/RegistrationName,
+    kopf['customerregistrationname']): NAME2 und NAME3 des Profils anhaengen.
 
     Nur wenn der Name auf dem Beleg DIESE Firma ist (enthaelt COMPANY des
     Profils). COMPANY_NAME ist oft eine andere Firma — ein Bundesamt als
@@ -1339,7 +1429,7 @@ def empfaengername(kopf: dict) -> dict:
     if not zusatz:
         return kopf
     kopf["empfaengername_zusatz"] = zusatz
-    # BT-45 ist bisher derselbe Name (LEGAL_COMPANY ist im Haus nie gefuellt).
+    # BT-44 ist bisher derselbe Name (LEGAL_COMPANY ist im Haus nie gefuellt).
     # Steht dort ein eigener Wert, bleibt er unberuehrt.
     if _vergleich(kopf.get("customerregistrationname")) in ("", _vergleich(basis)):
         kopf["customerregistrationname"] = name
@@ -1349,6 +1439,64 @@ def empfaengername(kopf: dict) -> dict:
 
 def _ohne_leerzeichen(wert) -> str:
     return "".join(str(wert or "").split())
+
+
+# BT-48 muss mit der Laenderkennung beginnen (BR-CO-9, im KoSIT-Regelwerk
+# fatal). Steht in TAX1_NO eine Steuernummer wie "143/815/08150", waere
+# die ganze Rechnung ungueltig — dann bleibt BT-48 leer, und die Detailseite
+# sagt, warum.
+USTID_MUSTER = re.compile(r"^[A-Z]{2}[0-9A-Z+*.]{2,13}$")
+# BR-CO-9 verlangt einen ECHTEN Laendercode (ISO 3166-1 alpha-2, dazu EL fuer
+# Griechenland) — "UID12345678" passt aufs Muster, ist aber keiner.
+LAENDERCODES = frozenset("""
+AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL
+BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV
+CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD
+GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM
+IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK
+LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW
+MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR
+PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS
+ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY
+UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW EL XI
+""".split())
+
+
+def kaeufer_tax1_no(cfg: dict, name_id) -> str | None:
+    """TAX1_NO des Zahlerprofils aus der Tabelle NAME_E. Leer, wenn nichts da
+    ist; None, wenn nicht lesbar (z. B. fehlendes Leserecht auf NAME_E) —
+    dann bleibt BT-48 leer, die Rechnung laeuft weiter."""
+    if not name_id:
+        return ""
+    try:
+        zeilen = db.abfrage(_sql("profil_ustid.sql", cfg), {"name_id": int(name_id)})
+    except Exception:
+        log.exception("NAME_E.TAX1_NO nicht lesbar (Profil %s) — BT-48 bleibt leer", name_id)
+        return None
+    return (zeilen[0].get("tax1_no") or "").strip() if zeilen else ""
+
+
+def kaeufer_ustid(kopf: dict) -> dict:
+    """BT-48 (USt-IdNr. des Kaeufers) aus NAME_E.TAX1_NO des Zahlerprofils,
+    wenn gefuellt. Leerzeichen, Punkte und Bindestriche aus der Schreibweise
+    auf Briefboegen fallen weg."""
+    if kopf.get("customer_tax1_no_fehler"):
+        kopf["customervatid_hinweis"] = ("NAME_E.TAX1_NO war nicht lesbar "
+                                         "(Leserecht?) — BT-48 bleibt leer.")
+        return kopf
+    roh = str(kopf.get("customer_tax1_no") or "").strip()
+    if not roh:
+        return kopf
+    wert = _ohne_leerzeichen(roh).replace("-", "").upper()
+    if wert[:2].isalpha():
+        wert = wert[:2] + wert[2:].replace(".", "")
+    if USTID_MUSTER.match(wert) and wert[:2] in LAENDERCODES:
+        kopf["customervatid"] = wert
+    else:
+        kopf["customervatid_hinweis"] = (
+            f"TAX1_NO „{roh}“ ist keine USt-IdNr. mit Länderkennung "
+            "(z. B. DE123456789) — BT-48 bleibt leer.")
+    return kopf
 
 
 def anzahlung_abzuege(cfg: dict, anzahlungen: list[dict]) -> tuple[list[dict], str]:
@@ -1446,7 +1594,10 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
         raise LookupError(f"Rechnung {bill_no} nicht gefunden")
     kopf = kopf_rows[0]
     # Vor allem anderen: Die BT-10-Vorlage ({kunde}) und die Anzeige sollen
-    # schon den vollstaendigen Namen sehen.
+    # schon den vollstaendigen Namen sehen. Erst der Alternate Name (Umlaute),
+    # dann NAME2/NAME3.
+    if alternativname_an(cfg):
+        alternativname_kopf(kopf)
     empfaengername(kopf)
 
     je_beleg = {"bill_no": bill_no, "resort": p["resort"], "folio_no": folio_no}
@@ -1477,6 +1628,12 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     kopf["payeefinancialaccountid"] = _ohne_leerzeichen(p["iban"])
     kopf["payeefinancialaccountbic"] = _ohne_leerzeichen(p["bic"])
     kopf["payeefinancialaccountname"] = p["kontoinhaber"]
+    _tax1 = kaeufer_tax1_no(cfg, kopf.get("customer_name_id"))
+    if _tax1 is None:
+        kopf["customer_tax1_no_fehler"] = True
+    else:
+        kopf["customer_tax1_no"] = _tax1
+    kaeufer_ustid(kopf)
 
     # Leitweg-ID aus dem benutzerdefinierten Feld der FIRMENkartei, sofern
     # eines eingerichtet ist. Ist der Name leer, faellt die Stufe weg und die
@@ -1489,13 +1646,24 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
         # gelesen, und Behoerdenrechnungen gingen mit dem Ersatzwert hinaus.
         wert = udf_feld(kopf.get("customer_name_id"), udf)
         if wert:
-            kopf["leitweg_udf"] = wert
-            geprueft, grund = leitweg_pruefen(wert)
-            if geprueft:
-                kopf["buyerreference"] = wert
+            # Seit 1.5.4 ohne Sperre: Das Feld darf eine Leitweg-ID oder eine
+            # gewoehnliche Kaeuferreferenz tragen, beides geht als BT-10
+            # hinaus. Der Aufbau entscheidet nur noch, wie die Herkunft
+            # angezeigt wird.
+            kopf["buyerreference"], gekuerzt = kuerzen(wert)
+            if gekuerzt:
+                kopf["buyerreference_gekuerzt"] = gekuerzt
+            if leitweg_pruefen(wert)[0]:
                 kopf["leitweg_id_vorhanden"] = wert
             else:
-                kopf["leitweg_udf_fehler"] = grund
+                kopf["kartei_referenz"] = kopf["buyerreference"]
+                # Sieht aus wie eine Leitweg-ID (Ziffern, Bindestriche), passt
+                # aber nicht: vermutlich vertippt. Nicht sperren, aber zeigen.
+                if re.match(r"^\d{2,12}-", wert):
+                    kopf["leitweg_verdacht"] = (
+                        f"„{wert}“ sieht aus wie eine Leitweg-ID, passt aber nicht zu "
+                        f"ihrem Aufbau ({leitweg_pruefen(wert)[1]}). Für eine Behörde "
+                        "bitte am Feld der Firmenkartei prüfen.")
 
     kaeuferreferenz(kopf, p, bill_no)
     # BT-83: Verwendungszweck fuer die Ueberweisung. Rechnungsnummer immer,

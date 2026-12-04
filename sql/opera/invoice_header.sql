@@ -100,8 +100,8 @@ SELECT f.bill_no                                              AS id,
        -- keine. In 60 von 2542 Belegen griff der Rueckfall, und er lieferte
        -- Gruppenkuerzel wie 'GRO020926' — die Rechnung behauptete dann, eine
        -- Person dieses Namens habe im Haus gewohnt. Lieber keine Gastzeile.
-       (SELECT TRIM(TRIM(g."LAST") || CASE WHEN g."FIRST" IS NOT NULL
-                                           THEN ', ' || g."FIRST" END)
+       (SELECT TRIM(TRIM(NVL(g.xlast_name, g."LAST")) || CASE WHEN NVL(g.xfirst_name, g."FIRST") IS NOT NULL
+                                           THEN ', ' || NVL(g.xfirst_name, g."FIRST") END)
           FROM @SCHEMA@.name g
          WHERE g.name_id = resv.name_id)                      AS gastname,
        f.room                                                 AS zimmer,
@@ -156,6 +156,8 @@ SELECT f.bill_no                                              AS id,
        -- ACCOUNT_NO ist die Nummer der Buchhaltung, ACCOUNT_CODE nur der
        -- interne Schluessel der Tabelle.
        ar.account_no                                          AS debitorennummer,
+       -- BT-45 Handelsname (cac:PartyName) und, ohne LEGAL_COMPANY, auch
+       -- BT-44 rechtlicher Name (cac:PartyLegalEntity/RegistrationName).
        NVL(ar.account_name, NVL(f.payee_name, f.company_name)) AS customername,
        NVL(n.legal_company, NVL(ar.account_name,
            NVL(f.payee_name, f.company_name)))                AS customerregistrationname,
@@ -168,6 +170,11 @@ SELECT f.bill_no                                              AS id,
        -- Nur wenn der Name auf dem Beleg diese Firma ist, gehoeren ihre
        -- Zeilen dazu.
        n.company                                              AS kunde_company,
+       n.xcompany_name                                        AS kunde_xcompany,
+       n."LAST"                                               AS kunde_last,
+       n."FIRST"                                              AS kunde_first,
+       n.xlast_name                                           AS kunde_xlast,
+       n.xfirst_name                                          AS kunde_xfirst,
        n.name2                                                AS kunde_name2,
        n.name3                                                AS kunde_name3,
        adr.address1                                           AS customerstreetname,

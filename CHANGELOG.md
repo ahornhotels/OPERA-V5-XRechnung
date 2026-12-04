@@ -13,6 +13,74 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.5.4] – 2026-12-04
+
+**Feld der Firmenkartei: Leitweg-ID oder gewöhnliche Käuferreferenz**
+- Das Feld `udf_leitweg` an der Firmenkartei wurde bisher nur übernommen,
+  wenn es wie eine Leitweg-ID aufgebaut war; alles andere sperrte die
+  Rechnung. Jetzt geht der Inhalt ungeprüft als Käuferreferenz (BT-10)
+  hinaus — eine Leitweg-ID ebenso wie eine Kostenstelle oder Bestellnummer.
+- Die Detailseite zeigt weiter, woher BT-10 stammt: „Leitweg-ID“, wenn der
+  Wert so aufgebaut ist, sonst „Feld … der Firmenkartei (Käuferreferenz)“.
+- Werte über 80 Zeichen werden wie bei den anderen Quellen gekürzt und
+  vermerkt.
+- **Achtung, Rangfolge:** Bisher griff das Feld nur mit einer gültigen
+  Leitweg-ID; jetzt schlägt JEDER Eintrag dort die Referenzen der
+  Reservierung (Buyer Reference, „XRechnung“, CRS No.). Braucht eine Firma
+  je Buchung eine eigene Bestellnummer, bleibt das Feld an ihrer Kartei leer.
+  Nur ein Eintrag von Hand auf der Detailseite geht vor.
+- Sieht der Eintrag wie eine Leitweg-ID aus, passt aber nicht zu ihrem
+  Aufbau (vermutlich vertippt), zeigt die Detailseite einen Hinweis.
+- Nichts einzustellen.
+
+**USt-IdNr. des Käufers (BT-48)**
+- Ist am Profil des Zahlers das Feld `NAME_E.TAX1_NO` gefüllt, steht der Wert als
+  USt-IdNr. des Käufers in der XRechnung.
+- Übernommen wird er nur, wenn er mit einer echten Länderkennung beginnt
+  (z. B. `DE123456789`); Leerzeichen, Punkte und Bindestriche fallen weg.
+  Eine Steuernummer ohne Länderkennung würde die ganze Rechnung ungültig
+  machen (BR-CO-9). Sie bleibt draußen, und die Detailseite sagt warum.
+- Gelesen wird aus der Tabelle `NAME_E` mit einer eigenen Abfrage. Fehlt
+  dem Datenbankbenutzer das Leserecht darauf, bleibt nur BT-48 leer.
+
+**Rechnungen unter dem Mindestbetrag**
+- Ist `mindestbetrag_brutto` gesetzt, fielen kleinere Rechnungen beim
+  Einlesen bisher stillschweigend heraus. Jetzt stehen sie in der Liste,
+  gekennzeichnet „unter Mindestbetrag“, in der Sichtprüfung. Die Automatik
+  versendet sie nicht; von Hand freigeben und versenden geht.
+- Beim ersten Einlesen nach der Aktualisierung erscheinen auch ältere
+  Kleinbeträge aus dem Einlesezeitraum.
+- Eigener Reiter **„Unter Mindestbetrag“** in der Übersicht, mit Anzahl. Er
+  erscheint, sobald ein Mindestbetrag eingestellt ist. Dort stehen Rechnungen,
+  deren EINZIGER Prüfgrund der Mindestbetrag ist; gibt es weitere Gründe,
+  bleiben sie im Reiter „Prüfung“ (mit Kennzeichen).
+
+**Alternate Name (Umlaute) aus OPERA**
+- OPERA führt Namen oft ohne Umlaute („Mueller“). Die richtige Schreibweise
+  steht dann im Alternate Name des Profils (`NAME_E.XCOMPANY_NAME`,
+  `XLAST_NAME`, `XFIRST_NAME`). Ist er gefüllt, gilt er jetzt überall, wo
+  die Anwendung Namen liest: Käufername (BT-44/BT-45), Gastname (BT-70 und
+  Gastzeile), Arbeitsliste, Suche, Detailseite, Zahlungsanforderung.
+- Für den Käufernamen und die Liste nur, wenn der Name auf dem Beleg der
+  Name DIESES Profils ist. Steht dort eine andere Firma, bleibt sie.
+- Die Suche in der Arbeitsliste findet beide Schreibweisen („Mueller“ und
+  „Müller“).
+- Schalter unter Konfiguration → Leitweg-ID und Käuferreferenz:
+  „Alternate Name aus OPERA verwenden“ (`property.alternativname`, Vorgabe an).
+  Ausschalten, wenn ein Haus das Feld für eine andere Schrift nutzt.
+
+## [1.5.3] – 2026-12-01
+
+**„Erlaubte Empfänger“ ohne Beispieladresse**
+- Die Vorlage trug `@beispiel.de` als echten Wert. In einer neuen
+  Installation ging damit keine Rechnung an einen Kunden, und das Feld sah aus
+  wie eine bewusste Einstellung. Die Vorgabe ist jetzt leer; das Beispiel
+  steht nur noch als grauer Hinweis im Feld.
+- Bestehende Installationen behalten ihren Wert — eine Aktualisierung ändert
+  keine Einstellung. Steht dort noch genau `@beispiel.de`, sagt die
+  Konfigurationsseite das jetzt an. Eigene Domain eintragen oder das Feld
+  leeren; leer heißt: keine Beschränkung (der Testlauf bleibt davon unberührt).
+
 ## [1.5.2] – 2026-11-27
 
 **Übersicht nach Rechnungsdatum von/bis filtern**

@@ -450,6 +450,41 @@ pruefe(xml.endswith(b"</ubl:Invoice>\n"), "die XML-Datei endet mit einem Zeilenu
 for muss in ("<cbc:BuyerReference>991-33333TEST-33", "<cbc:CustomizationID>",
              "3450.44", "3688.57", "<cbc:Percent>19.00", "<cbc:ID>Z</cbc:ID>"):
     pruefe(muss in text, f"XML enthaelt {muss[:40]}")
+# BT-48 aus NAME.TAX1_NO: nur mit Laenderkennung, sonst leer (BR-CO-9).
+for _roh, _soll in (("DE 123 456 789", "DE123456789"), ("de123456789", "DE123456789"),
+                    ("ATU-1234.5678", "ATU12345678"), ("143/815/08150", None),
+                    ("123456789", None), ("", None), (None, None),
+                    ("UID 12345678", None), ("AB-1234", None), ("EL123456789", "EL123456789")):
+    _k = opera.kaeufer_ustid({"customer_tax1_no": _roh})
+    pruefe(_k.get("customervatid") == _soll
+           and bool(_k.get("customervatid_hinweis")) is (bool(_roh) and _soll is None),
+           f"BT-48 aus TAX1_NO '{_roh}' -> {_k.get('customervatid') or 'leer'}")
+_mit_ust = json.loads(json.dumps(rechnung))
+_mit_ust["header"]["customervatid"] = "DE123456789"
+_t48 = xml_build.bauen(_mit_ust).decode()
+_kunde = _t48[_t48.index("<cac:AccountingCustomerParty>"):_t48.index("</cac:AccountingCustomerParty>")]
+pruefe("<cbc:CompanyID>DE123456789</cbc:CompanyID>" in _kunde
+       and _kunde.index("PartyTaxScheme") < _kunde.index("PartyLegalEntity")
+       and _kunde.index("PostalAddress") < _kunde.index("PartyTaxScheme"),
+       "BT-48 steht beim Kaeufer zwischen Anschrift und PartyLegalEntity")
+_echt_abf48 = opera.db.abfrage
+_sql48 = []
+opera.db.abfrage = lambda sql, parameter=None: (_sql48.append((sql, parameter)), [{"tax1_no": " DE 999 "}])[1]
+try:
+    pruefe(opera.kaeufer_tax1_no(cfg, 4711) == "DE 999"
+           and "name_e" in _sql48[0][0].lower() and _sql48[0][1] == {"name_id": 4711},
+           "BT-48 wird aus der Tabelle NAME_E gelesen, gebunden an das Zahlerprofil")
+    def _kein_recht(sql, parameter=None):
+        raise RuntimeError("ORA-00942: table or view does not exist")
+    opera.db.abfrage = _kein_recht
+    _k48 = opera.kaeufer_ustid({"customer_tax1_no_fehler": opera.kaeufer_tax1_no(cfg, 4711) is None})
+    pruefe(not _k48.get("customervatid") and "nicht lesbar" in (_k48.get("customervatid_hinweis") or ""),
+           "ohne Leserecht auf NAME_E bleibt BT-48 leer, mit Hinweis")
+finally:
+    opera.db.abfrage = _echt_abf48
+pruefe("PartyTaxScheme" not in text[text.index("<cac:AccountingCustomerParty>"):
+                                     text.index("</cac:AccountingCustomerParty>")],
+       "ohne TAX1_NO kein leeres PartyTaxScheme beim Kaeufer")
 (BASE / "data").mkdir(exist_ok=True)
 (BASE / "data" / "beispiel.xml").write_bytes(xml)
 # Die versionierte Beispieldatei ist der erste Pruefling fuer den
@@ -537,9 +572,9 @@ ohne_ref = json.loads(json.dumps(rechnung))
 ohne_ref["header"]["buyerreference"] = ""
 pruefe(any("BR-DE-15" in h for h in xml_build.pruefsummen(ohne_ref)),
        "eine leere Kaeuferreferenz wird erkannt")
-# Die Leitweg-ID kommt aus einem FREITEXTFELD der Firmenkartei. Daneben steht
-# eines, in das heute "BLACKLIST" getippt wird — was dort landet, darf nicht
-# ungeprueft als Behoerdenadresse hinausgehen.
+# Das Muster erkennt eine Leitweg-ID. Seit 1.5.4 sperrt es nichts mehr, es
+# entscheidet nur, ob die Herkunft als Leitweg-ID oder als Kaeuferreferenz der
+# Firmenkartei angezeigt wird.
 for _wert, _gilt in (("991-33333TEST-33", True),
                      ("04011000-1234512345-06", True),
                      ("991-12345-33", True),
@@ -597,6 +632,8 @@ for ersatz, fehlt in (("debitorennummer", "debitorennummer"), ("kundenname", "cu
 # Oberflaeche einen Ersatzwert als solchen ausweist.
 for kopf, erwartet in (
         ({"buyerreference": "991-33333TEST-33", "leitweg_id_vorhanden": 1}, "Leitweg-ID"),
+        ({"buyerreference": "Kostenstelle 4711", "kartei_referenz": "Kostenstelle 4711"},
+         "Feld UDFC05 der Firmenkartei (Käuferreferenz, kein Aufbau einer Leitweg-ID)"),
         ({"buyerreference": "BST-4711", "kundenreferenz": "BST-4711"},
          "Custom Ref. der Reservierung"),
         ({"buyerreference": "PO-2026-88", "buyer_reference1": "PO-2026-88"},
@@ -604,8 +641,105 @@ for kopf, erwartet in (
         ({"buyerreference": "0815ABC", "reservierungsnummer": "0815ABC"},
          "Ersatzwert: Reservierungsnummer"),
         ({"buyerreference": "irgendwas"}, "am Profil hinterlegte Referenz")):
-    pruefe(opera.kaeuferreferenz(kopf, {}, 1400003)["buyerreference_quelle"] == erwartet,
+    pruefe(opera.kaeuferreferenz(kopf, {"udf_leitweg": "udfc05"}, 1400003)
+           ["buyerreference_quelle"] == erwartet,
            f"Herkunft wird als '{erwartet}' benannt")
+
+# 1.5.4: Alternate Name (NAME_E.XCOMPANY_NAME/XLAST_NAME/XFIRST_NAME) statt
+# des Namens ohne Umlaute — aber nur, wenn der Beleg DIESES Profil nennt.
+_ak = opera.alternativname_kopf({"customername": "MUELLER GMBH", "customerregistrationname": "MUELLER GMBH",
+                                 "kunde_company": "Mueller GmbH", "kunde_xcompany": " Müller  GmbH "})
+pruefe(_ak["customername"] == "Müller GmbH" and _ak["customerregistrationname"] == "Müller GmbH"
+       and _ak["kunde_company"] == "Müller GmbH",
+       f"Firma: XCOMPANY_NAME gilt fuer BT-44 und BT-45 ({_ak['customername']})")
+_ak = opera.alternativname_kopf({"customername": "Bundesamt fuer Beispiele", "kunde_company": "Mueller GmbH",
+                                 "kunde_xcompany": "Müller GmbH"})
+pruefe(_ak["customername"] == "Bundesamt fuer Beispiele",
+       "Firma: eine ANDERE Firma auf dem Beleg bekommt den Alternate Name nicht")
+_ak = opera.empfaengername(opera.alternativname_kopf({
+    "customername": "Mueller GmbH Werk Nord", "customerregistrationname": "Mueller GmbH Werk Nord",
+    "kunde_company": "Mueller GmbH", "kunde_xcompany": "Müller GmbH", "kunde_name2": "Einkauf"}))
+pruefe(_ak["customername"] == "Mueller GmbH Werk Nord Einkauf",
+       f"Firma: ohne Ersetzung wird NAME2 weiter angehaengt ({_ak['customername']})")
+_ak = opera.alternativname_kopf({"customername": "Mueller GmbH", "kunde_company": "Mueller GmbH",
+                                 "kunde_xcompany": ""})
+pruefe(_ak["customername"] == "Mueller GmbH", "Firma: ohne XCOMPANY_NAME bleibt der Name")
+for _beleg, _soll in (("Mueller, Juergen", "Müller, Jürgen"), ("Juergen Mueller", "Jürgen Müller"),
+                      ("MUELLER", "Müller"), ("Schmidt, Anna", "Schmidt, Anna")):
+    _ak = opera.alternativname_kopf({"customername": _beleg, "kunde_last": "Mueller", "kunde_first": "Juergen",
+                                     "kunde_xlast": "Müller", "kunde_xfirst": "Jürgen"})
+    pruefe(_ak["customername"] == _soll, f"Person: '{_beleg}' -> '{_ak['customername']}'")
+_ak = opera.alternativname_kopf({"customername": "Mueller, Anna", "kunde_last": "Mueller", "kunde_first": "Anna",
+                                 "kunde_xlast": "Müller", "kunde_xfirst": None})
+pruefe(_ak["customername"] == "Müller, Anna", "Person: nur XLAST_NAME gefuellt, der Vorname bleibt")
+_zl = opera.alternativname_zeilen(None, [
+    {"company_name": "MUELLER GMBH", "payee_name": "Mueller GmbH", "profil_company": "Mueller GmbH",
+     "profil_xcompany": "Müller GmbH"},
+    {"company_name": "Andere AG", "kunde": "Andere AG", "profil_company": "Mueller GmbH",
+     "profil_xcompany": "Müller GmbH"}])
+pruefe(_zl[0]["company_name"] == "Müller GmbH" and _zl[0]["payee_name"] == "Müller GmbH"
+       and _zl[1]["company_name"] == "Andere AG" and _zl[1]["kunde"] == "Andere AG",
+       "Liste/Suche: Alternate Name nur fuer den Namen dieses Profils")
+for _datei in ("profil_name.sql", "profil_suche.sql", "profil_anschrift.sql", "invoice_profile.sql"):
+    _t = (BASE / "sql" / "opera" / _datei).read_text(encoding="utf-8")
+    pruefe("NVL(n.xcompany_name, n.company)" in _t and 'NVL(n.xlast_name, n."LAST")' in _t,
+           f"{_datei}: Alternate Name vor dem Namen")
+# Schalter property.alternativname: aus -> wieder die normalen Felder
+_cfg_alt = json.loads(json.dumps(cfg))
+_cfg_alt["property"]["alternativname"] = False
+for _datei in ("profil_name.sql", "invoice_profile.sql", "invoice_header.sql", "invoice_lines.sql"):
+    _aus = opera._sql(_datei, _cfg_alt)
+    pruefe("NVL(n.x" not in _aus and "NVL(g.x" not in _aus,
+           f"{_datei}: mit ausgeschaltetem Schalter keine X-Felder")
+pruefe('n."LAST"' in opera._sql("profil_name.sql", _cfg_alt)
+       and "n.company" in opera._sql("profil_name.sql", _cfg_alt),
+       "ausgeschaltet: die normalen Felder stehen wieder da")
+_zl_aus = opera.alternativname_zeilen(_cfg_alt, [{"company_name": "Mueller GmbH",
+    "profil_company": "Mueller GmbH", "profil_xcompany": "Müller GmbH"}])
+pruefe(_zl_aus[0]["company_name"] == "Mueller GmbH", "ausgeschaltet: Liste ohne Alternate Name")
+pruefe(opera.alternativname_an({"property": {}}) is True, "ohne Eintrag gilt der Schalter als an")
+for _datei in ("invoice_header.sql", "invoice_lines.sql"):
+    _t = (BASE / "sql" / "opera" / _datei).read_text(encoding="utf-8")
+    pruefe('NVL(g.xlast_name, g."LAST")' in _t and 'NVL(g.xfirst_name, g."FIRST")' in _t,
+           f"{_datei}: Gastname mit Alternate Name")
+
+# 1.5.4: Das Feld der Firmenkartei geht ungeprueft als BT-10 hinaus, ob
+# Leitweg-ID oder gewoehnliche Referenz — geprueft am echten Weg in rechnung().
+_echt_abf2, _echt_udf2 = opera.db.abfrage, opera.udf_feld
+def _rechnung_mit_udf(wert):
+    def _abfrage(sql, parameter=None):
+        if "AS buyerreference" in sql:
+            return [{"buyerreference": "PO-RES-1", "buyer_reference1": "PO-RES-1",
+                     "customer_name_id": 4711, "customername": "Beispiel GmbH"}]
+        return []
+    opera.db.abfrage = _abfrage
+    opera.udf_feld = lambda name_id, feld: wert
+    _c = json.loads(json.dumps(cfg))
+    _c["property"]["udf_leitweg"] = "UDFC05"
+    try:
+        return opera.rechnung(_c, 1400003)
+    except Exception as e:
+        return {"_fehler": repr(e)}
+try:
+    for _wert, _leitweg in (("991-33333TEST-33", True), ("Kostenstelle 4711", False),
+                            ("BLACKLIST", False)):
+        _r = _rechnung_mit_udf(_wert)
+        _h = _r.get("header") or _r.get("kopf") or _r
+        pruefe(_h.get("buyerreference") == _wert,
+               f"Kartei-Feld '{_wert}' wird BT-10 ({_h.get('buyerreference') or _r.get('_fehler')})")
+        pruefe(bool(_h.get("leitweg_id_vorhanden")) is _leitweg,
+               f"Kartei-Feld '{_wert}' als {'Leitweg-ID' if _leitweg else 'Kaeuferreferenz'} erkannt")
+        pruefe(not _h.get("leitweg_udf_fehler"), f"Kartei-Feld '{_wert}' ohne Sperrvermerk")
+    _h = _rechnung_mit_udf("991-33333TEST-3")
+    _h = _h.get("header") or _h
+    pruefe(_h.get("buyerreference") == "991-33333TEST-3" and _h.get("leitweg_verdacht"),
+           "eine vertippte Leitweg-ID geht hinaus, aber mit Hinweis")
+    _r = _rechnung_mit_udf("X" * 120)
+    _h = _r.get("header") or _r.get("kopf") or _r
+    pruefe(len(_h.get("buyerreference") or "") <= 80 and _h.get("buyerreference_gekuerzt") == 120,
+           "ein ueberlanges Kartei-Feld wird gekuerzt und vermerkt")
+finally:
+    opera.db.abfrage, opera.udf_feld = _echt_abf2, _echt_udf2
 
 # Die vom Haus entschiedene Reihenfolge: Leitweg, dann Buyer Reference1, dann
 # die Reservierungsnummer. Geprueft wird an der Stelle, an der sie WIRKT — in
@@ -1092,6 +1226,46 @@ pruefe(aufgenommen == 6, f"6 von 8 Rechnungen aufgenommen (waren {aufgenommen})"
 pruefe(zahlen["gelesen"] == 8, "die Aufstellung nennt die gelesene Menge")
 pruefe(zahlen["zu_klein"] == 0,
        f"ein negativer Beleg zaehlt NICHT als 'unter dem Mindestbetrag' ({zahlen})")
+# 1.5.4: Unter dem Mindestbetrag wird eingelesen, gekennzeichnet und in die
+# Sichtpruefung gelegt — die Automatik versendet nur Status 'neu'.
+_cfg_mb4 = json.loads(json.dumps(cfg))
+_cfg_mb4["auswahl"]["mindestbetrag_brutto"] = 150
+_klein = [dict(kandidaten[4], bill_no=900091, invoice_no="91", total_gross=120.0),
+          dict(kandidaten[4], bill_no=900092, invoice_no="92", total_gross=180.0)]
+opera.kandidaten = lambda cfg, tage=30: _klein
+opera.empfaenger = lambda bill_no: [{"email": f"r{bill_no}@beispiel.de", "quelle": "Profil"}]
+try:
+    _z4 = ablauf.einlesen(_cfg_mb4, tage=30)
+finally:
+    opera.kandidaten = echt
+    opera.empfaenger = _echt_empf
+_l4 = {r["bill_no"]: r for r in store.liste()}
+pruefe(900091 in _l4 and _l4[900091]["status"] == "pruefung"
+       and (_l4[900091].get("fehler") or "").startswith("Unter Mindestbetrag (120.00 € < 150.00 €)"),
+       f"unter dem Mindestbetrag: eingelesen und in der Sichtpruefung ({_l4.get(900091)})")
+pruefe(_z4["zu_klein"] == 1 and _z4["neu"] == 2,
+       f"die Aufstellung zaehlt ihn als aufgenommen und unter dem Mindestbetrag ({_z4})")
+pruefe("Mindestbetrag" not in (_l4.get(900092, {}).get("fehler") or ""),
+       "ueber dem Mindestbetrag kein Kennzeichen")
+pruefe("unter dem Mindestbetrag (in der Sichtprüfung)" in ablauf.bericht(_z4),
+       "der Bericht sagt, wo die Kleinbetraege stehen")
+# Eigene Kategorie in der Uebersicht: Reiter "Unter Mindestbetrag", nicht
+# zwischen den echten Sichtpruefungen.
+pruefe(store.kategorie(_l4[900091]) == "mindestbetrag", "Kategorie: unter Mindestbetrag")
+_ids_mb = {r["bill_no"] for r in store.liste("mindestbetrag", limit=5000)}
+pruefe(900091 in _ids_mb, "der Reiter 'Unter Mindestbetrag' zeigt sie")
+_ids_pr = {r["bill_no"] for r in store.liste("pruefung", reiter=True, limit=5000)}
+pruefe(900091 not in _ids_pr, "der Reiter 'Pruefung' zeigt den reinen Kleinbetrag nicht")
+pruefe(900091 in {r["bill_no"] for r in store.liste("pruefung", limit=5000)},
+       "interne Aufrufer (Aufraeumen) sehen ihn weiter unter 'pruefung'")
+pruefe(900007 in _ids_pr and 900007 not in _ids_mb,
+       "eine echte Sichtpruefung bleibt im Reiter 'Pruefung'")
+pruefe(store.kategorie({"status": "pruefung", "fehler": "Firma hängt an der Reservierung · "
+                        "Unter Mindestbetrag (80.00 € < 100.00 €) — wird nicht automatisch versendet"})
+       == "pruefung", "mit weiterem Grund bleibt ein Kleinbetrag im Reiter 'Pruefung'")
+pruefe(set(store.umlaut_varianten("Mueller")) >= {"Mueller", "Müller"}
+       and "Mueller" in store.umlaut_varianten("Müller"),
+       "die Suche kennt beide Schreibweisen")
 pruefe(900007 in liste and liste[900007]["status"] == "pruefung"
        and "Gutschrift" in (liste[900007].get("fehler") or ""),
        f"ein negativer Beleg ohne Anzahlung ist eine Gutschrift und kommt in die Sichtpruefung "
@@ -2246,6 +2420,24 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                "ein geleertes Feld auf der Liste zeigt alle, auch gegen die Vorgabe")
         klient.post("/konfiguration", data={"auswahl.anzeige_tage": str(_vor if _vor is not None else 0)},
                     follow_redirects=False)
+        # Reiter "Unter Mindestbetrag": nur mit eingestelltem Mindestbetrag
+        _vor_mb = config.laden()["auswahl"].get("mindestbetrag_brutto")
+        klient.post("/konfiguration", data={"auswahl.mindestbetrag_brutto": "0"}, follow_redirects=False)
+        _ohne_mb = klient.get("/?tage=").text
+        klient.post("/konfiguration", data={"auswahl.mindestbetrag_brutto": "100"}, follow_redirects=False)
+        _mit_mb = klient.get("/?tage=").text
+        _seite_mb = klient.get("/?status=mindestbetrag&tage=")
+        klient.post("/konfiguration", data={"auswahl.mindestbetrag_brutto": str(_vor_mb or 0)},
+                    follow_redirects=False)
+        pruefe('status=mindestbetrag' in _mit_mb and _seite_mb.status_code == 200,
+               "mit Mindestbetrag gibt es den Reiter 'Unter Mindestbetrag'")
+        from app.main import reiter_reihe as _rr
+        pruefe("mindestbetrag" not in _rr({"auswahl": {"mindestbetrag_brutto": 0}}, {}),
+               "ohne Mindestbetrag und ohne Kleinbetraege kein Reiter")
+        pruefe("mindestbetrag" in _rr({"auswahl": {"mindestbetrag_brutto": 0}}, {"mindestbetrag": 2}),
+               "ohne Mindestbetrag, aber mit liegenden Kleinbetraegen: Reiter bleibt")
+        pruefe("mindestbetrag" in _rr({"auswahl": {"mindestbetrag_brutto": "50"}}, {}),
+               "mit Mindestbetrag: Reiter da")
         from app.main import _anzeige_tage as _at
         pruefe(_at("abc") == 0 and _at("-3") == 0 and _at(" 14 ") == 14, "Unsinn im Feld heisst: alle")
         # Zeitraum von/bis nach Rechnungsdatum: geht vor "letzte N Tage",
@@ -6864,6 +7056,26 @@ finally:
     _cfg_oc["datenbank"]["thick_mode"] = _vorher_db.get("thick_mode", False)
     _cfg_oc["datenbank"]["oracle_client_pfad"] = _vorher_db.get("oracle_client_pfad", "")
     config.speichern(_cfg_oc)
+
+# Erlaubte Empfaenger: Die Vorlage traegt keine Beispieladresse mehr als
+# echten Wert — "@beispiel.de" stand bis 1.5.2 drin und sperrte in jeder neuen
+# Installation den Versand an Kunden, ohne dass es nach einer Einstellung aussah.
+_vorlage_ee = json.loads((BASE / "config" / "app.example.json").read_text(encoding="utf-8"))
+pruefe(_vorlage_ee["mail"]["erlaubte_empfaenger"] == [],
+       "erlaubte Empfaenger: die Vorlage ist leer, kein Beispielwert als echte Adresse")
+_vor_ee = list(config.laden()["mail"].get("erlaubte_empfaenger") or [])
+try:
+    with TestClient(app, client=("127.0.0.1", 50000)) as _kee:
+        _kee.post("/login", data={"benutzer": "pruefer", "passwort": "Geheim!123"})
+        _c = config.laden(); _c["mail"]["erlaubte_empfaenger"] = []; config.speichern(_c)
+        _see = _kee.get("/konfiguration").text
+        pruefe('placeholder="z. B. @ihr-hotel.de' in _see and "Hier steht noch der Beispielwert" not in _see,
+               "erlaubte Empfaenger: das Beispiel steht nur als Hinweis im leeren Feld")
+        _c = config.laden(); _c["mail"]["erlaubte_empfaenger"] = ["@beispiel.de"]; config.speichern(_c)
+        pruefe("Beispielwert „@beispiel.de“" in _kee.get("/konfiguration").text,
+               "erlaubte Empfaenger: der alte Beispielwert in einer bestehenden Anlage wird angesagt")
+finally:
+    _c = config.laden(); _c["mail"]["erlaubte_empfaenger"] = _vor_ee; config.speichern(_c)
 
 print()
 if fehler:

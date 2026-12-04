@@ -42,6 +42,9 @@ SELECT f.bill_no,
        -- alle in einem Topf, 28 Stueck von verschiedenen Kunden.
        NVL(f.payee_name_id, f.name_id)               AS name_id,
        f.company_name                                AS company_name,
+       -- Fuer den Alternate Name (opera.alternativname_zeilen).
+       n.company                                     AS profil_company,
+       n.xcompany_name                               AS profil_xcompany,
        -- Fuer die Spalte "Kunde" der Arbeitsliste. Fehlte, dann blieb bei
        -- Belegen ohne Firmennamen die Spalte leer.
        f.payee_name,
