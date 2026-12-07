@@ -41,6 +41,15 @@
   {% if automatik.testlauf %} · <strong>Testlauf: es wird nichts wirklich verschickt</strong>{% endif %}
 </p>
 
+{# Seit 1.5.6: Welche Zahlungscodes als Zahlung zaehlen, ist von Haus zu Haus
+   verschieden. Bis das Haus sie einmal eingeordnet hat, gilt eine Vorgabe. #}
+{% if zahlungsarten_offen %}
+<p class="hinweis aufgabe">Die <strong>Zahlungsarten</strong> sind noch nicht eingerichtet. Es gilt
+  eine Vorgabe, die zu Ihrem Haus nicht passen muss — „bereits gezahlt“ kann dann falsch sein.
+  {% if verwalten %}<a href="/einrichtung/zahlungsarten?pruefen=1">Jetzt einrichten</a>{% else %}Bitte die
+  Verwaltung ansprechen.{% endif %}</p>
+{% endif %}
+
 {# Aufgaben nach dem Versand: In OPERA storniert oder anderer Empfaenger.
    Die Rechnung ist beim Kunden — hier muss jemand handeln, deshalb oben. #}
 {% if aufgaben or bearbeiten %}

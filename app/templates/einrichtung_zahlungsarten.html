@@ -23,6 +23,18 @@
   <p class="hinweis"><strong>Eingestellt ist die Vorgabe:</strong> alle Codes der Gruppe
   <code>PAY</code> außer {% for c in keine %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.</p>
   {% endif %}
+  {% if not eingerichtet %}
+  <p class="hinweis aufgabe"><strong>Noch nicht eingerichtet.</strong> Bitte einmal nachsehen und
+  „Auswahl übernehmen“ (oder „Vorgabe“) speichern. Erst danach erkennt die Anwendung neue
+  Zahlungscodes und hält Rechnungen damit an, statt sie automatisch zu versenden.</p>
+  {% else %}
+  <p class="klein">Taucht auf einer Rechnung ein Code auf, der hier beim letzten Speichern
+  nicht stand, versendet die Automatik sie nicht, sondern legt sie in die Prüfung. Dann hier
+  nachsehen, einordnen und speichern.</p>
+  {% endif %}
+  <p class="klein">Ohne eigene Auswahl zählen außerdem nie: Codes, die OPERA in seinen
+  Parametern als City Ledger, Übertrag der Anzahlung oder Zahlungskorrektur führt, und
+  Buchungen mit City-Ledger-Nummer oder Übertragskennung — gleich welche Nummer sie haben.</p>
 </section>
 
 <section class="karte">
@@ -49,16 +61,18 @@
   leer lassen heißt: die Bezeichnung aus OPERA, ohne Vorsatz der Kasse („SumUp - Visa“
   wird „Visa“, „Cash“ wird „Bar“).</p>
   <table class="liste">
-    <thead><tr><th>zählt</th><th>Code</th><th>Bezeichnung in OPERA</th><th>Gruppe</th>
+    <thead><tr><th>zählt</th><th>Code</th><th>Bezeichnung in OPERA</th><th>Gruppe</th><th>OPERA-Parameter</th>
       <th class="zahl">Buchungen</th><th>Name im Zahlungstext</th></tr></thead>
     <tbody>
     {% for z in zeilen %}
       <tr>
         <td><label class="wahl"><input type="checkbox" name="code" value="{{ z.trx_code }}"
-          {% if z.zaehlt %}checked{% endif %}></label></td>
+          {% if z.zaehlt %}checked{% endif %}></label>
+          <input type="hidden" name="alle" value="{{ z.trx_code }}"></td>
         <td><code>{{ z.trx_code }}</code></td>
         <td>{{ z.bezeichnung or "—" }}</td>
         <td class="klein">{{ z.gruppe or "—" }}{% if z.untergruppe %} / {{ z.untergruppe }}{% endif %}</td>
+        <td class="klein">{% if z.parameter %}<span title="Laut OPERA keine Zahlung">{{ z.parameter }}</span>{% else %}—{% endif %}</td>
         <td class="zahl">{{ z.buchungen }}</td>
         <td><input type="text" name="name_{{ z.trx_code }}" value="{{ namen.get(z.trx_code|string, '') }}"
              placeholder="{{ z.vorschlag }}" style="max-width:14rem"></td>
