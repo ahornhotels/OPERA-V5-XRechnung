@@ -891,7 +891,7 @@ def rechnungsdaten(cfg: dict, bill_no: int) -> dict:
     else:
         daten["ohne_betrag"] = 0
     daten["lines"] = opera.positionen_buendeln(daten["lines"], art)
-    opera.rechnungszeitraum_erweitern(daten["header"], daten["lines"])
+    opera.rechnungszeitraum(daten["header"], daten["lines"])
     # Eine Gruppenrechnung nennt ihre Gaeste an den Positionen. Am Kopf stand
     # sonst weiter der Gast der Kopfreservierung — als Empfaenger der
     # Leistung (BT-70) und in der Gastzeile —, als haette er allein gewohnt.

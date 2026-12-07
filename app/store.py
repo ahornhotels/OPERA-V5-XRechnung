@@ -91,7 +91,10 @@ def umlaut_varianten(begriff: str) -> list[str]:
         aus = aus.replace(u, e)
         if u != "ß":
             ein = ein.replace(e, u).replace(e.upper(), u.upper())
-    return list(dict.fromkeys([begriff, aus, ein]))
+    # SQLite-LIKE ignoriert Gross/Klein nur bei ASCII: "MÜLLER" findet
+    # "Müller" nicht, "müller" schon.
+    return list(dict.fromkeys([begriff, aus, ein, ein.lower(), ein.upper(),
+                               begriff.lower(), begriff.upper()]))
 
 
 def _nur_mindestbetrag(fehler: str | None) -> bool:

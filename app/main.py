@@ -1546,6 +1546,82 @@ async def einrichtung_anzahlungen_speichern(request: Request):
     return RedirectResponse(f"/einrichtung/anzahlungen?meldung={hinweis}", status_code=303)
 
 
+@app.get("/einrichtung/zahlungsarten", response_class=HTMLResponse)
+def einrichtung_zahlungsarten(request: Request, pruefen: str = "", meldung: str = ""):
+    """Welche Zahlungscodes zaehlen als Zahlung (BT-113, BT-20), und unter
+    welchem Namen stehen sie im Zahlungstext? Die Codes kommen aus OPERA."""
+    from app import xml_build as _xb
+    cfg = config.laden()
+    a = cfg.get("auswahl") or {}
+    liste = opera._codes(a.get("zahlungscodes")) or []
+    keine = opera.keine_zahlung_codes(cfg)
+    namen = opera.zahlart_namen(cfg)
+    zeilen: list = []
+    fehler = ""
+    if pruefen:
+        try:
+            zeilen = [dict(z) for z in opera.zahlungscodes_ermitteln(cfg)]
+        except Exception as e:
+            log.exception("Zahlungscodes nicht ermittelbar")
+            fehler = str(e)
+    for z in zeilen:
+        code = str(z.get("trx_code") or "").strip()
+        z["trx_code"] = code
+        z["zaehlt"] = (code in liste) if liste else (
+            str(z.get("gruppe") or "").upper() == "PAY" and code not in keine)
+        z["vorschlag"] = _xb.zahlart_text(z.get("bezeichnung"))
+    gesehen = {z["trx_code"] for z in zeilen}
+    eigene = ", ".join(c for c in liste if c not in gesehen) if zeilen else ""
+    return seiten.TemplateResponse(request, "einrichtung_zahlungsarten.html", _kontext(
+        request, zeilen=zeilen, fehler=fehler, geprueft=bool(pruefen), liste=liste,
+        keine=keine, namen=namen, eigene=eigene, meldung=meldung))
+
+
+@app.post("/einrichtung/zahlungsarten")
+async def einrichtung_zahlungsarten_speichern(request: Request):
+    if not _darf_verwalten(request):
+        return RedirectResponse("/einrichtung/zahlungsarten?meldung=Keine Berechtigung",
+                                status_code=303)
+    form = await request.form()
+    cfg = config.laden()
+    a = cfg.setdefault("auswahl", {})
+    namen = dict(opera.zahlart_namen(cfg))
+    for schluessel, wert in form.items():
+        if schluessel.startswith("name_"):
+            code = schluessel[5:].strip().upper()
+            if re.fullmatch(r"[0-9A-Za-z_]{1,20}", code):
+                if str(wert).strip():
+                    namen[code] = " ".join(str(wert).split())[:60]
+                else:
+                    namen.pop(code, None)
+    a["zahlart_namen"] = namen
+    if form.get("aktion") == "vorgabe":
+        a["zahlungscodes"] = []
+        text = "Vorgabe: Gruppe PAY ohne die bekannten Nicht-Zahlungen"
+    else:
+        if not form.get("geladen"):
+            return RedirectResponse("/einrichtung/zahlungsarten?meldung=Nichts gespeichert — "
+                                    "erst „In der Datenbank nachsehen“", status_code=303)
+        # Grossbuchstaben wie auf der Anzahlungsseite: TRX_CODE steht in OPERA so.
+        codes = [c.strip().upper() for c in form.getlist("code") if c.strip()]
+        for w in re.split(r"[\s,;]+", form.get("eigene", "") or ""):
+            if w.strip() and w.strip().upper() not in codes:
+                codes.append(w.strip().upper())
+        if opera._codes(codes) is None:
+            return RedirectResponse("/einrichtung/zahlungsarten?pruefen=1&meldung=Unzulässiger Code — "
+                                    "nur Buchstaben und Ziffern", status_code=303)
+        a["zahlungscodes"] = codes
+        text = ("Zahlungscodes: " + ", ".join(codes)) if codes else \
+            "keine Auswahl — es gilt die Vorgabe"
+    try:
+        config.speichern(cfg)
+    except config.KonfigFehler as e:
+        return RedirectResponse(f"/einrichtung/zahlungsarten?meldung=Fehler: {e}", status_code=303)
+    store.protokoll("konfiguration", text, benutzer=request.state.benutzer)
+    return RedirectResponse(f"/einrichtung/zahlungsarten?pruefen=1&meldung=Gespeichert. {text}",
+                            status_code=303)
+
+
 @app.post("/konfiguration/mailtest")
 def mailtest(request: Request, an: str = Form(...)):
     if not _darf_verwalten(request):

@@ -1,0 +1,81 @@
+{% extends "basis.html" %}
+{% block inhalt %}
+<div class="kopfzeile">
+  <h1>Zahlungsarten einrichten</h1>
+  <div class="knoepfe">
+    <a class="knopf zurueck" href="/konfiguration">&#8592; Zur Konfiguration</a>
+  </div>
+</div>
+
+<section class="karte">
+  <h2>Worum es geht</h2>
+  <p>Aus den Zahlungsbuchungen einer Rechnung entstehen zwei Angaben der XRechnung:
+  <strong>Bereits gezahlt</strong> (BT-113, und damit der Zahlbetrag BT-115) und der
+  <strong>Zahlungstext</strong> (BT-20, etwa „Rechnung bereits beglichen am 03.12.2026
+  mit 120,00 EUR Visa“).</p>
+  <p>Welche Codes dabei als Zahlung zählen, ist von Haus zu Haus verschieden. Keine
+  Zahlung sind etwa City Ledger (das ist der offene Betrag) oder der Übertrag einer
+  Anzahlung. Loyalty-Punkte können zählen — das entscheidet Ihr Haus.</p>
+  {% if liste %}
+  <p class="hinweis"><strong>Eingestellt:</strong> genau diese Codes zählen als Zahlung:
+  {% for c in liste %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% else %}
+  <p class="hinweis"><strong>Eingestellt ist die Vorgabe:</strong> alle Codes der Gruppe
+  <code>PAY</code> außer {% for c in keine %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+  {% endif %}
+</section>
+
+<section class="karte">
+  <h2>Schritt 1: In OPERA nachsehen</h2>
+  <p class="klein">Zeigt alle Zahlungscodes, die in den letzten 90 Tagen auf Rechnungen
+  oder Anzahlungsbelegen standen — auch außerhalb der Gruppe PAY —, dazu die übrigen
+  Zahlungscodes aus dem Stamm (mit 0 Buchungen). Nur lesend.</p>
+  <form method="get" action="/einrichtung/zahlungsarten">
+    <input type="hidden" name="pruefen" value="1">
+    <button class="haupt">In der Datenbank nachsehen</button>
+  </form>
+  {% if fehler %}<p class="fehler">Die Abfrage ging nicht: {{ fehler }}</p>{% endif %}
+  {% if geprueft and not fehler and not zeilen %}
+  <p class="warnung">Keine Zahlungsbuchungen in den letzten 90 Tagen gefunden.</p>
+  {% endif %}
+</section>
+
+{% if zeilen %}
+<form method="post" action="/einrichtung/zahlungsarten">
+<input type="hidden" name="geladen" value="1">
+<section class="karte">
+  <h2>Schritt 2: Auswählen und benennen</h2>
+  <p class="klein">Angekreuzt = zählt als Zahlung. Der Name erscheint im Zahlungstext;
+  leer lassen heißt: die Bezeichnung aus OPERA, ohne Vorsatz der Kasse („SumUp - Visa“
+  wird „Visa“, „Cash“ wird „Bar“).</p>
+  <table class="liste">
+    <thead><tr><th>zählt</th><th>Code</th><th>Bezeichnung in OPERA</th><th>Gruppe</th>
+      <th class="zahl">Buchungen</th><th>Name im Zahlungstext</th></tr></thead>
+    <tbody>
+    {% for z in zeilen %}
+      <tr>
+        <td><label class="wahl"><input type="checkbox" name="code" value="{{ z.trx_code }}"
+          {% if z.zaehlt %}checked{% endif %}></label></td>
+        <td><code>{{ z.trx_code }}</code></td>
+        <td>{{ z.bezeichnung or "—" }}</td>
+        <td class="klein">{{ z.gruppe or "—" }}{% if z.untergruppe %} / {{ z.untergruppe }}{% endif %}</td>
+        <td class="zahl">{{ z.buchungen }}</td>
+        <td><input type="text" name="name_{{ z.trx_code }}" value="{{ namen.get(z.trx_code|string, '') }}"
+             placeholder="{{ z.vorschlag }}" style="max-width:14rem"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="klein">Zusätzlich zählende Codes von Hand (Komma oder Leerzeichen), für Codes,
+  die im Zeitraum nicht vorkamen:</p>
+  <p><input type="text" name="eigene" value="{{ eigene }}" placeholder="z. B. 9280" style="max-width:24rem"></p>
+  <div class="knoepfe">
+    <button class="haupt" name="aktion" value="speichern">Auswahl übernehmen</button>
+    <button class="knopf" name="aktion" value="vorgabe">Auf die Vorgabe zurücksetzen</button>
+  </div>
+  <p class="klein">Mit „Auswahl übernehmen“ zählen genau die angekreuzten und eingetippten
+  Codes. „Vorgabe“ heißt: Gruppe PAY ohne die bekannten Nicht-Zahlungen.</p>
+</section>
+</form>
+{% endif %}
+{% endblock %}

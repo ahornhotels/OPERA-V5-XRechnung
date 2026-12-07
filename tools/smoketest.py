@@ -485,6 +485,79 @@ finally:
 pruefe("PartyTaxScheme" not in text[text.index("<cac:AccountingCustomerParty>"):
                                      text.index("</cac:AccountingCustomerParty>")],
        "ohne TAX1_NO kein leeres PartyTaxScheme beim Kaeufer")
+# BT-20: Zahlungstext bei beglichenen Rechnungen (wie Suite8-Slim 2.4.22)
+def _zt(zahlungen, prepaid, payable=0, deposits=None, abzuege=None, typ="380"):
+    return xml_build.zahlungstext({"header": {"documentcurrencycode": "EUR", "invoicetypecode": typ},
+                                   "zahlungen": zahlungen, "deposits": deposits or [],
+                                   "anzahlung_abzuege": abzuege},
+                                  {"prepaidamount": prepaid, "payableamount": payable})
+_z1 = [{"datum": "2026-12-03", "zahlart": "Visa", "betrag": 1000},
+       {"datum": "2026-12-03", "zahlart": "SumUp - Visa", "betrag": 100},
+       {"datum": "2026-12-04", "zahlart": "Cash", "betrag": 50.5}]
+pruefe(_zt(_z1, 1150.5) == "Rechnung bereits beglichen am 03.12.2026 mit 1.100,00 EUR Visa "
+       "sowie am 04.12.2026 mit 50,50 EUR Bar", f"BT-20 nur Zahlungen ({_zt(_z1, 1150.5)})")
+_dep = [{"billingreferenceid": "1400005", "total_gross": 9676.14},
+        {"billingreferenceid": "1400009", "total_gross": 380.0}]
+pruefe(_zt([], 10056.14, deposits=_dep) == "Rechnung per Vorauszahlung beglichen # 1400005 sowie # 1400009",
+       "BT-20 nur Anzahlung")
+pruefe(_zt([{"datum": "2026-12-03", "zahlart": "Manual - MasterCard", "betrag": 183.04}], 563.04,
+           deposits=[{"billingreferenceid": "1400009", "total_gross": 380.0}])
+       == "Rechnung per Vorauszahlung beglichen # 1400009 sowie am 03.12.2026 mit 183,04 EUR MasterCard",
+       "BT-20 Anzahlung und Restzahlung")
+pruefe(_zt([{"datum": "2026-12-03", "zahlart": "Visa", "betrag": 183.04}], 183.04,
+           deposits=[{"billingreferenceid": "1400009", "total_gross": 380.0}], abzuege=[{"x": 1}])
+       .startswith("Rechnung per Vorauszahlung beglichen # 1400009 sowie am"),
+       "BT-20 mit als Abzug verrechneter Anzahlung")
+for _fall, _args in (("offener Betrag", (_z1, 1150.5, 20)),
+                     ("Summe passt nicht zu BT-113", (_z1, 1200)),
+                     ("Erstattung", ([{"datum": "2026-12-03", "zahlart": "Visa", "betrag": 100},
+                                      {"datum": "2026-12-04", "zahlart": "Visa", "betrag": -20}], 80)),
+                     ("Zahlungen nicht lesbar", (None, 100)),
+                     ("keine Zahlung (City Ledger)", ([], 0))):
+    pruefe(_zt(*_args) == "", f"BT-20 kein Text: {_fall}")
+pruefe(_zt(_z1, 1150.5, typ="381") == "", "BT-20 kein Text bei Gutschrift")
+pruefe("tc.tc_group = 'PAY' AND tc.trx_code NOT IN ('8990'" in opera.zahlung_filter({"auswahl": {}})
+       and opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005", "9280"]}}) == "tc.trx_code IN ('9005', '9280')"
+       and "tc_group = 'PAY'" in opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005", "x' OR 1=1"]}}),
+       "Zahlungsfilter: Vorgabe, gewaehlte Liste (auch Loyalty), unzulaessige Werte -> Vorgabe")
+pruefe(opera.zahlart_namen({"auswahl": {"zahlart_namen": {"9280": " Bonus  punkte ", "9005": ""}}}) == {"9280": "Bonus punkte"},
+       "eigene Namen je Zahlungscode")
+pruefe(_zt([{"datum": "2026-12-03", "zahlart": "SumUp - Bonuspunkte", "zahlart_fest": True, "betrag": 25}], 25)
+       == "Rechnung bereits beglichen am 03.12.2026 mit 25,00 EUR SumUp - Bonuspunkte",
+       "ein eigener Name bleibt im Zahlungstext unveraendert")
+pruefe(opera.keine_zahlung_codes({"auswahl": {"keine_zahlung_codes": []}}) == list(opera.KEINE_ZAHLUNG_VORGABE)
+       and "'9002'" in opera.zahlung_filter({"auswahl": {"keine_zahlung_codes": [], "zahlungscodes": []}}),
+       "eine leere Liste (wie in der Vorlage) heisst Vorgabe — City Ledger bleibt ausgeschlossen")
+pruefe(opera.keine_zahlung_codes({"auswahl": {}}) == list(opera.KEINE_ZAHLUNG_VORGABE)
+       and opera.keine_zahlung_codes({"auswahl": {"keine_zahlung_codes": "9002; 7777"}}) == ["9002", "7777"]
+       and opera.keine_zahlung_codes({"auswahl": {"keine_zahlung_codes": ["9002", "1' OR '1"]}})
+           == list(opera.KEINE_ZAHLUNG_VORGABE),
+       "BT-20: ausgeschlossene Zahlungscodes einstellbar, unzulaessige Werte abgewiesen")
+_echt_abf20 = opera.db.abfrage
+_sql20 = []
+opera.db.abfrage = lambda sql, parameter=None: (_sql20.append(sql), [])[1]
+try:
+    opera.abfragen_pruefen(cfg)
+finally:
+    opera.db.abfrage = _echt_abf20
+pruefe(any("invoice_payments" in q or "guest_account_credit" in q.lower() for q in _sql20)
+       and not any("@ZAHLUNG_FILTER@" in q for q in _sql20), "die Startpruefung setzt die Zahlungscodes ein")
+pruefe(_zt([{"datum": "2026-12-03", "zahlart": "Visa", "betrag": 50},
+            {"datum": "2026-12-03", "zahlart": "Visa", "betrag": -50},
+            {"datum": "2026-12-03", "zahlart": "Visa", "betrag": 70}], 70)
+       == "Rechnung bereits beglichen am 03.12.2026 mit 70,00 EUR Visa", "BT-20 Stornopaar hebt sich auf")
+_mit_zt = json.loads(json.dumps(rechnung))
+_mit_zt["zahlungen"] = [{"datum": "2026-12-03", "zahlart": "Visa",
+                         "betrag": float(xml_build._normalisieren(rechnung)["totals"]["invoicegross"])}]
+_mit_zt["header"]["prepaidamount"] = _mit_zt["zahlungen"][0]["betrag"]
+_mit_zt["deposits"] = []
+_x20 = xml_build.bauen(_mit_zt).decode()
+pruefe("<cac:PaymentTerms>" in _x20 and "Rechnung bereits beglichen am 03.12.2026" in _x20
+       and _x20.index("</cac:PaymentMeans>") < _x20.index("<cac:PaymentTerms>") < _x20.index("<cac:TaxTotal>"),
+       "BT-20 steht im XML zwischen PaymentMeans und TaxTotal")
+pruefe("<cac:PaymentTerms>" not in text, "ohne Zahlungen kein PaymentTerms-Block")
+(BASE / "data" / "bt20_beispiel.xml").parent.mkdir(exist_ok=True)
+(BASE / "data" / "bt20_beispiel.xml").write_text(_x20, encoding="utf-8")
 (BASE / "data").mkdir(exist_ok=True)
 (BASE / "data" / "beispiel.xml").write_bytes(xml)
 # Die versionierte Beispieldatei ist der erste Pruefling fuer den
@@ -661,6 +734,16 @@ _ak = opera.empfaengername(opera.alternativname_kopf({
     "kunde_company": "Mueller GmbH", "kunde_xcompany": "Müller GmbH", "kunde_name2": "Einkauf"}))
 pruefe(_ak["customername"] == "Mueller GmbH Werk Nord Einkauf",
        f"Firma: ohne Ersetzung wird NAME2 weiter angehaengt ({_ak['customername']})")
+_ak = opera.empfaengername(opera.alternativname_kopf({
+    "customername": "Müller GmbH & Co. Holding KG", "customerregistrationname": "Müller GmbH & Co. Holding KG",
+    "kunde_company": "Mueller GmbH", "kunde_xcompany": "Müller GmbH", "kunde_name2": "Abteilung Einkauf"}))
+pruefe(_ak["customername"] == "Müller GmbH & Co. Holding KG",
+       f"Firma: eine andere Firma, die mit dem Namen beginnt, bekommt kein NAME2 ({_ak['customername']})")
+_ak = opera.empfaengername(opera.alternativname_kopf({
+    "customername": "Müller GmbH", "customerregistrationname": "Müller GmbH",
+    "kunde_company": "Mueller GmbH", "kunde_xcompany": "Müller GmbH", "kunde_name2": "Einkauf"}))
+pruefe(_ak["customername"] == "Müller GmbH Einkauf",
+       f"Firma: Beleg schon mit Umlauten, NAME2 wird angehaengt ({_ak['customername']})")
 _ak = opera.alternativname_kopf({"customername": "Mueller GmbH", "kunde_company": "Mueller GmbH",
                                  "kunde_xcompany": ""})
 pruefe(_ak["customername"] == "Mueller GmbH", "Firma: ohne XCOMPANY_NAME bleibt der Name")
@@ -734,6 +817,47 @@ try:
     _h = _h.get("header") or _h
     pruefe(_h.get("buyerreference") == "991-33333TEST-3" and _h.get("leitweg_verdacht"),
            "eine vertippte Leitweg-ID geht hinaus, aber mit Hinweis")
+    # BT-113 aus den Zahlungsbuchungen (1.5.5)
+    def _abfrage113(sql, parameter=None):
+        if "AS buyerreference" in sql:
+            return [{"buyerreference": "PO-1", "buyer_reference1": "PO-1", "customer_name_id": 4711,
+                     "customername": "Beispiel GmbH", "prepaidamount": 100.0}]
+        if "invoice_totals.sql" in sql.splitlines()[0]:
+            return [{"invoicenet": 150.0, "invoicegross": 150.0}]
+        if "guest_account_credit" in sql.lower():
+            return [{"datum": "2026-12-03", "code": "9005", "zahlart": "Visa", "betrag": 100.0},
+                    {"datum": "2026-12-03", "code": "9024", "zahlart": "PayPal", "betrag": 50.0}]
+        return []
+    opera.db.abfrage = _abfrage113
+    opera.udf_feld = lambda name_id, feld: ""
+    _r113 = opera.rechnung(json.loads(json.dumps(cfg)), 1400003)
+    pruefe(_r113["header"]["prepaidamount"] == 150.0 and _r113["header"].get("prepaidamount_opera") == 100.0
+           and "150.00" in (_r113["header"].get("prepaid_abweichung") or ""),
+           f"BT-113 aus den Zahlungsbuchungen, Bar/Karte als Gegenprobe ({_r113['header'].get('prepaidamount')})")
+    def _abfrage113b(sql, parameter=None):
+        if "guest_account_credit" in sql.lower():
+            raise RuntimeError("ORA-00942")
+        return _abfrage113(sql, parameter)
+    opera.db.abfrage = _abfrage113b
+    _r113 = opera.rechnung(json.loads(json.dumps(cfg)), 1400003)
+    pruefe(_r113["header"]["prepaidamount"] == 100.0 and not _r113["header"].get("prepaid_abweichung"),
+           "BT-113: Zahlungen nicht lesbar -> wie bisher Bar + Karte")
+    # Unplausibel: Zahlungen + City Ledger mehr als der Rechnungsbetrag
+    def _abfrage113c(sql, parameter=None):
+        if "AS buyerreference" in sql:
+            return [{"buyerreference": "PO-1", "buyer_reference1": "PO-1", "customer_name_id": 4711,
+                     "customername": "Beispiel GmbH", "prepaidamount": 0.0, "city_ledger_betrag": 150.0}]
+        if "invoice_totals.sql" in sql.splitlines()[0]:
+            return [{"invoicenet": 150.0, "invoicegross": 150.0}]
+        if "guest_account_credit" in sql.lower():
+            return [{"datum": "2026-12-03", "code": "9002", "zahlart": "City Ledger", "betrag": 150.0}]
+        return []
+    opera.db.abfrage = _abfrage113c
+    _r113 = opera.rechnung(json.loads(json.dumps(cfg)), 1400003)
+    pruefe(_r113["header"]["prepaidamount"] == 0.0 and _r113["header"].get("zahlungen_unplausibel")
+           and xml_build.zahlungstext(_r113, {"prepaidamount": 0, "payableamount": 0}) == "",
+           f"BT-113: City Ledger als Zahlung gezaehlt -> unplausibel, Bar/Karte, kein Text "
+           f"({_r113['header'].get('prepaidamount')}, {_r113['header'].get('prepaid_abweichung')})")
     _r = _rechnung_mit_udf("X" * 120)
     _h = _r.get("header") or _r.get("kopf") or _r
     pruefe(len(_h.get("buyerreference") or "") <= 80 and _h.get("buyerreference_gekuerzt") == 120,
@@ -1263,6 +1387,8 @@ pruefe(900007 in _ids_pr and 900007 not in _ids_mb,
 pruefe(store.kategorie({"status": "pruefung", "fehler": "Firma hängt an der Reservierung · "
                         "Unter Mindestbetrag (80.00 € < 100.00 €) — wird nicht automatisch versendet"})
        == "pruefung", "mit weiterem Grund bleibt ein Kleinbetrag im Reiter 'Pruefung'")
+pruefe("müller" in store.umlaut_varianten("MUELLER"), "Suche in Grossbuchstaben findet die Umlautschreibweise")
+pruefe("MÜLLER" in store.umlaut_varianten("Müller"), "Suche 'Müller' findet auch 'MÜLLER'")
 pruefe(set(store.umlaut_varianten("Mueller")) >= {"Mueller", "Müller"}
        and "Mueller" in store.umlaut_varianten("Müller"),
        "die Suche kennt beide Schreibweisen")
@@ -2431,6 +2557,49 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                     follow_redirects=False)
         pruefe('status=mindestbetrag' in _mit_mb and _seite_mb.status_code == 200,
                "mit Mindestbetrag gibt es den Reiter 'Unter Mindestbetrag'")
+        # Einrichtungsseite Zahlungsarten (ohne Datenbank: nur Anzeige und Speichern)
+        _vor_za = json.loads(json.dumps(config.laden().get("auswahl") or {}))
+        _za = klient.get("/einrichtung/zahlungsarten")
+        pruefe(_za.status_code == 200 and "Zahlungsarten einrichten" in _za.text
+               and "Gruppe" in _za.text, "die Seite Zahlungsarten laedt")
+        pruefe("/einrichtung/zahlungsarten" in klient.get("/konfiguration").text,
+               "die Konfiguration verweist auf die Seite Zahlungsarten")
+        _echt_zc = opera.zahlungscodes_ermitteln
+        opera.zahlungscodes_ermitteln = lambda cfg, tage=90: [
+            {"trx_code": "9005", "bezeichnung": "SumUp - Visa", "gruppe": "PAY", "untergruppe": "CCARD", "buchungen": 10},
+            {"trx_code": "9002", "bezeichnung": "City Ledger", "gruppe": "PAY", "untergruppe": "DB", "buchungen": 5},
+            {"trx_code": "9280", "bezeichnung": "Loyalty Reward", "gruppe": "LRPAY", "untergruppe": None, "buchungen": 1}]
+        try:
+            _zt1 = klient.get("/einrichtung/zahlungsarten?pruefen=1").text
+            pruefe('value="9005"\n          checked' in _zt1 or ('value="9005"' in _zt1 and _zt1.count("checked") == 1),
+                   "Vorgabe: nur die echte Zahlung angekreuzt, nicht City Ledger und Loyalty")
+            pruefe('placeholder="Visa"' in _zt1, "Namensvorschlag ohne Kassenvorsatz")
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005"], "aktion": "speichern"},
+                        follow_redirects=False)
+            pruefe(config.laden()["auswahl"].get("zahlungscodes") in ([], None, _vor_za.get("zahlungscodes", [])),
+                   "ohne geladene Codes wird nichts gespeichert")
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005"], "eigene": "lrpay9280x",
+                                                           "geladen": "1", "aktion": "speichern"},
+                        follow_redirects=False)
+            pruefe(config.laden()["auswahl"].get("zahlungscodes") == ["9005", "LRPAY9280X"],
+                   "von Hand eingetippte Codes in Grossbuchstaben")
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005", "9280"], "name_9280": "Bonuspunkte",
+                                                           "geladen": "1", "aktion": "speichern"}, follow_redirects=False)
+            _a = config.laden()["auswahl"]
+            pruefe(_a.get("zahlungscodes") == ["9005", "9280"] and _a.get("zahlart_namen", {}).get("9280") == "Bonuspunkte",
+                   f"Auswahl und Name werden gespeichert ({_a.get('zahlungscodes')}, {_a.get('zahlart_namen')})")
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005"], "eigene": "1' OR '1",
+                                                           "geladen": "1", "aktion": "speichern"}, follow_redirects=False)
+            pruefe(config.laden()["auswahl"].get("zahlungscodes") == ["9005", "9280"],
+                   "ein unzulaessiger Code wird abgewiesen, nichts gespeichert")
+            klient.post("/einrichtung/zahlungsarten", data={"aktion": "vorgabe"}, follow_redirects=False)
+            pruefe(config.laden()["auswahl"].get("zahlungscodes") == [], "zurueck auf die Vorgabe")
+        finally:
+            opera.zahlungscodes_ermitteln = _echt_zc
+            _c = config.laden()
+            _c["auswahl"]["zahlungscodes"] = _vor_za.get("zahlungscodes", [])
+            _c["auswahl"]["zahlart_namen"] = _vor_za.get("zahlart_namen", {})
+            config.speichern(_c)
         from app.main import reiter_reihe as _rr
         pruefe("mindestbetrag" not in _rr({"auswahl": {"mindestbetrag_brutto": 0}}, {}),
                "ohne Mindestbetrag und ohne Kleinbetraege kein Reiter")
@@ -3966,11 +4135,59 @@ _rb = xml_build._normalisieren({"lines": opera.positionen_buendeln(_rabatt, "B")
                                 "tax_breakdown": [], "totals": {}})
 pruefe([a["reason"] for a in _rb["allowances"]] == ["Rabatt"],
        "B: dort bleibt der Abschlag ohne Gast, wie bisher")
-# Der Kopf beginnt FRUEHER als jede Position: Er bleibt dann, wie er ist.
+# Seit 1.5.5: BT-73/74 aus den Buchungstagen der Leistungen, nicht aus dem
+# Aufenthalt — der Kopf wird also auch verengt.
 _frueh = {"startdate": "2026-08-01", "enddate": "2026-08-31"}
-opera.rechnungszeitraum_erweitern(_frueh, [{"zeitraum_beginn": "2026-08-10", "zeitraum_ende": "2026-09-02"}])
-pruefe(_frueh == {"startdate": "2026-08-01", "enddate": "2026-09-02"},
-       f"der Rechnungszeitraum wird nur erweitert, nie verengt ({_frueh})")
+opera.rechnungszeitraum(_frueh, [{"zeitraum_beginn": "2026-08-10", "zeitraum_ende": "2026-09-02"}])
+pruefe(_frueh == {"startdate": "2026-08-10", "enddate": "2026-09-02"},
+       f"der Rechnungszeitraum folgt den Positionen ({_frueh})")
+_lz = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_lz, [
+    {"leistung_von": "2026-11-01", "leistung_bis": "2026-11-03", "lineextensionamountnet": 300},
+    {"leistung_von": "2026-11-02", "leistung_bis": "2026-11-02", "lineextensionamountnet": 12.5},
+    {"leistung_von": "2026-11-09", "leistung_bis": "2026-11-09", "lineextensionamountnet": -50}])
+pruefe((_lz["startdate"], _lz["enddate"]) == ("2026-11-01", "2026-11-03"),
+       f"BT-73/74: erster bis letzter Buchungstag, ein Storno danach dehnt nicht ({_lz})")
+_lg = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_lg, [{"leistung_von": "2026-11-09", "leistung_bis": "2026-11-09",
+                               "lineextensionamountnet": -50}])
+pruefe((_lg["startdate"], _lg["enddate"]) == ("2026-11-09", "2026-11-09"),
+       f"BT-73/74: reine Gutschrift, dann zaehlen die negativen Buchungen ({_lg})")
+_lo = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_lo, [{"lineextensionamountnet": 10}])
+pruefe((_lo["startdate"], _lo["enddate"]) == ("2026-11-01", "2026-11-05"),
+       "BT-73/74: ohne Buchungstag bleibt der Aufenthalt")
+_la = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_la, [{"leistungsdatum": "2026-11-01", "lineextensionamountnet": 100},
+                              {"leistungsdatum": "2026-11-03", "lineextensionamountnet": 100}])
+pruefe((_la["startdate"], _la["enddate"]) == ("2026-11-01", "2026-11-03"),
+       f"BT-73/74 auch bei Art A (nur Buchungsdatum) ({_la})")
+_bs = opera.positionen_buendeln([
+    {"trx_no": 1, "itemcode": "1000", "itemname": "Logis", "invoicedquantity": 1, "lineextensionamountnet": 100,
+     "lineextensionamount": 107, "priceamount": 100, "classifiedtaxcategorypercent": 7, "leistungsdatum": "2026-11-01"},
+    {"trx_no": 2, "itemcode": "1000", "itemname": "Logis", "invoicedquantity": 1, "lineextensionamountnet": 100,
+     "lineextensionamount": 107, "priceamount": 100, "classifiedtaxcategorypercent": 7, "leistungsdatum": "2026-11-02"},
+    {"trx_no": 3, "itemcode": "1000", "itemname": "Logis", "invoicedquantity": 1, "lineextensionamountnet": 100,
+     "lineextensionamount": 107, "priceamount": 100, "classifiedtaxcategorypercent": 7, "leistungsdatum": "2026-11-03"},
+    {"trx_no": 4, "itemcode": "1000", "itemname": "Logis", "invoicedquantity": -1, "lineextensionamountnet": -100,
+     "lineextensionamount": -107, "priceamount": 100, "classifiedtaxcategorypercent": 7, "leistungsdatum": "2026-11-09"}], "B")
+_ls = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_ls, _bs)
+pruefe(_ls["enddate"] == "2026-11-03",
+       f"BT-74: ein mitgebuendelter Storno nach der Abreise dehnt nicht ({_ls}, {[z.get('leistung_bis') for z in _bs]})")
+_lm = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_lm, [{"leistung_von": "2026-11-01", "leistung_bis": "2026-11-03", "lineextensionamountnet": 100},
+                              {"zeitraum_beginn": "2026-10-28", "zeitraum_ende": "2026-10-30",
+                               "lineextensionamountnet": -0.004}])
+pruefe(_lm["startdate"] == "2026-10-28",
+       f"BT-73: eine auf 0,00 gerundete Position bleibt Position und zaehlt mit (R110) ({_lm})")
+_lr = {"startdate": "2026-11-01", "enddate": "2026-11-05"}
+opera.rechnungszeitraum(_lr, [{"leistung_von": "2026-11-02", "leistung_bis": "2026-11-02",
+                               "lineextensionamountnet": 10},
+                              {"zeitraum_beginn": "2026-10-30", "zeitraum_ende": "2026-11-03",
+                               "lineextensionamountnet": 5}])
+pruefe(_lr["startdate"] <= "2026-10-30" and _lr["enddate"] >= "2026-11-03",
+       f"BT-73/74 umfasst jeden Positionszeitraum (R110/R111) ({_lr})")
 
 # Rundungsrest mit Abschlaegen (Befund aus der Nachpruefung vom 14.09.2026):
 # 8 Uebernachtungen, 6 verschiedene Rabatte. Einzeln 8 Positionen, gebuendelt
@@ -4308,6 +4525,10 @@ def _db_anzahlung(sql, parameter=None):
         return list(_anz_fall.get("kopf_buckets", []))
     if "invoice_totals.sql" in kopfzeile:
         return [{"invoicenet": _anz_fall["kopf"], "invoicegross": _anz_fall["kopf"]}]
+    # Seit 1.5.5 kommt BT-113 aus den Zahlungsbuchungen: dieselbe Kartenzahlung
+    # wie im Kopf (CCPAY), als Buchung.
+    if "invoice_payments.sql" in kopfzeile and _anz_fall.get("gezahlt"):
+        return [{"datum": "2026-10-01", "code": "9005", "zahlart": "Visa", "betrag": _anz_fall["gezahlt"]}]
     return []
 
 
@@ -5536,9 +5757,9 @@ opera.rechnungszeitraum_erweitern(_pmb, [{"leistung_von": "2026-10-20", "leistun
 pruefe((_pmb["startdate"], _pmb["enddate"]) == ("2026-10-20", "2026-10-22"),
        f"PM-Konto auch ohne Gastzuordnung (Art A/B): Zeitraum aus den Leistungstagen ({_pmb})")
 _nor = {"startdate": "2026-10-21", "enddate": "2026-10-24"}
-opera.rechnungszeitraum_erweitern(_nor, [{"zeitraum_beginn": "2026-10-21", "zeitraum_ende": "2026-10-22"}])
-pruefe((_nor["startdate"], _nor["enddate"]) == ("2026-10-21", "2026-10-24"),
-       "ein normales Zimmer behaelt den Aufenthalt als Leistungszeitraum")
+opera.rechnungszeitraum(_nor, [{"zeitraum_beginn": "2026-10-21", "zeitraum_ende": "2026-10-22"}])
+pruefe((_nor["startdate"], _nor["enddate"]) == ("2026-10-21", "2026-10-22"),
+       "seit 1.5.5 auch beim normalen Zimmer: Leistungstage statt Aufenthalt")
 
 # --- Nachpruefung nach dem Versand ----------------------------------------------
 from datetime import datetime as _dt9, timedelta as _td9

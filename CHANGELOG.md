@@ -13,6 +13,54 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.5.5] – 2026-12-04
+
+**Zahlungstext (BT-20) bei beglichenen Rechnungen**
+- Ist eine Rechnung vollständig bezahlt (Zahlbetrag BT-115 = 0), steht in
+  den Zahlungsbedingungen, wie:
+  - „Rechnung bereits beglichen am 03.12.2026 mit 1.100,00 EUR Visa sowie
+    am 04.12.2026 mit 50,50 EUR Bar“
+  - „Rechnung per Vorauszahlung beglichen # 1400005 sowie # 1400009“
+  - beides zusammen, wenn die Anzahlung nicht reichte und der Rest bezahlt
+    wurde.
+- Die Zahlart ist die Bezeichnung des Zahlungscodes in OPERA, ohne Vorsatz
+  der Kasse („SumUp - Visa“ wird „Visa“, „Cash“ wird „Bar“), nie der
+  Buchungstext. Gleiche Zahlart am selben Tag wird zusammengefasst.
+- City Ledger, Übertrag der Anzahlung und interne Korrekturen zählen nicht
+  als Zahlung.
+- Kein Text bei offenem Betrag, Gutschrift, Erstattung, oder wenn die
+  gefundenen Zahlungen nicht zum bereits gezahlten Betrag (BT-113) passen.
+  Lieber kein Text als ein falscher.
+- Die Detailseite zeigt den Text unter den Summen.
+- Neue Seite **Konfiguration → Zahlungsarten einrichten**: liest die
+  Zahlungscodes des Hauses aus OPERA (letzte 90 Tage, auch außerhalb der
+  Gruppe PAY), pro Code ankreuzen, ob er als Zahlung zählt — etwa
+  Loyalty-Punkte (9280) —, und ein eigener Name für den Zahlungstext.
+  Ohne Auswahl gilt die Vorgabe: Gruppe PAY ohne City Ledger, Übertrag der
+  Anzahlung und Korrekturen (`auswahl.keine_zahlung_codes`).
+- Die Liste zeigt auch Codes von Anzahlungsbelegen und alle übrigen
+  Zahlungscodes aus dem Stamm (0 Buchungen), damit beim Speichern kein
+  selten benutzter Code herausfällt. Gespeichert wird nur nach dem Auslesen.
+
+**Bereits gezahlt (BT-113) aus den Zahlungsbuchungen**
+- BT-113 ist jetzt die Summe der einzelnen Zahlungsbuchungen (plus
+  Anzahlungen), nicht mehr Bar + Karte aus dem Rechnungskopf. Dort fehlen
+  Überweisung, PayPal, Paylink und teils Girocard: In 3 Monaten forderten
+  45 von 3.594 Firmenrechnungen einen bereits bezahlten Betrag erneut.
+- Weichen Buchungen und Kopf voneinander ab, zeigt die Detailseite beide
+  Werte. Gutschriften und nicht lesbare Zahlungen: wie bisher.
+- Sicherung: Sind Zahlungen plus City Ledger mehr als der Rechnungsbetrag
+  (etwa weil ein Code als Zahlung zählt, der keine ist), gilt wieder Bar +
+  Karte, es gibt keinen Zahlungstext, und die Detailseite sagt warum.
+
+**Leistungszeitraum (BT-73/74) aus den Buchungstagen**
+- Der Leistungszeitraum im Kopf ist jetzt der erste bis letzte Buchungstag
+  der Leistungen auf der Rechnung, nicht mehr Anreise bis Abreise.
+  Auslagen zählen mit, Zahlungen nicht.
+- Storno- und Rabattbuchungen (negativ) dehnen den Zeitraum nicht, außer
+  bei einer reinen Gutschrift. Ohne Buchungstage bleibt der Aufenthalt.
+- Der Zeitraum umfasst weiterhin jeden Positionszeitraum (PEPPOL R110/R111).
+
 ## [1.5.4] – 2026-12-04
 
 **Feld der Firmenkartei: Leitweg-ID oder gewöhnliche Käuferreferenz**
