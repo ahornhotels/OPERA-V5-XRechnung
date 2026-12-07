@@ -80,6 +80,12 @@ ohne Anzahlung ist eine **Gutschrift**: Er kommt in die Sichtprüfung (siehe
 „Gutschriften“). Ein negativer Beleg *mit* Anzahlung ist meist eine überzahlte
 Rechnung und kommt ebenfalls in die Sichtprüfung.
 
+Ist in der Konfiguration ein **Mindestbetrag** gesetzt
+(`mindestbetrag_brutto`), stehen kleinere Rechnungen trotzdem in der Liste,
+gekennzeichnet „Unter Mindestbetrag“ und in der Sichtprüfung. Die Automatik
+versendet sie nicht; von Hand freigeben und versenden geht. Sie haben einen
+eigenen Reiter (siehe unten).
+
 ### Zwei Arten von Firmenbezug — und warum das wichtig ist
 
 | Firmenbezug | Was es heißt | Was passiert |
@@ -115,6 +121,11 @@ verschwindender Bruchteil über den City Ledger.
 | **fehler** | etwas stimmt nicht — die Rechnung wird **nicht** automatisch verschickt. Auch ein Versand, dessen Ergebnis unklar blieb, landet hier: Dann steht dabei „Versand begonnen, Ergebnis nicht bestätigt". Erst im Postfach der Blindkopie nachsehen, ob die Mail hinausging |
 | **ignoriert** | zurückgelegt, wird nicht mehr angefasst |
 
+Über der Liste steht je Status ein **Reiter** mit der Anzahl. Dazu kommt der
+Reiter **„Unter Mindestbetrag“**, sobald ein Mindestbetrag eingestellt ist:
+Dort stehen Rechnungen, deren *einziger* Prüfgrund der Mindestbetrag ist. Gibt
+es weitere Gründe, bleiben sie unter „Prüfung“, mit Kennzeichen.
+
 ### 3. Eine Rechnung ansehen
 
 Klick auf die Rechnungsnummer. Die Seite zeigt drei Bereiche:
@@ -125,6 +136,14 @@ Interessant ist die Zeile *Positionen = Kopf*: Steht dort links `N` und rechts
 
 **Profil des Empfängers** — Anschrift, Steuernummern, Leitweg-ID und die Anzahl
 hinterlegter E-Mail-Adressen. Hier sehen Sie, ob die Stammdaten gepflegt sind.
+Bleibt die USt-IdNr. des Käufers (BT-48) leer, obwohl am Profil etwas steht,
+steht dort der Grund (siehe „Name und USt-IdNr. des Käufers“).
+
+**Summen** — unter den Beträgen steht, was **bereits gezahlt** ist (BT-113)
+und, bei einer beglichenen Rechnung, der **Zahlungstext** (BT-20). Weicht die
+Summe der Zahlungsbuchungen vom Rechnungskopf in OPERA ab, stehen beide Werte
+da, mit Erklärung. Steht dort ein noch nicht eingeordneter Zahlungscode,
+siehe „Bereits gezahlt und Zahlungsarten“.
 
 **Wohin soll die Rechnung gehen?** — alle gefundenen Adressen mit Herkunft
 (Debitorenkonto, Zahler, primär). Eine auswählen oder unten von Hand
@@ -202,6 +221,17 @@ beginnt, beantwortet keine Frage.
 Die Sortierung steht in der Adresszeile und lässt sich als Lesezeichen
 ablegen: `?sortieren=kunde&richtung=auf`.
 
+### Nach Rechnungsdatum filtern
+
+Die Liste zeigt die Rechnungen der letzten *N* Tage (Vorgabe aus der
+Konfiguration). Daneben stehen zwei Datumsfelder **„von“** und **„bis“**; eine
+Grenze allein genügt, vertauschte werden gedreht, von Hand getippt geht auch
+TT.MM.JJJJ. Ein Zeitraum geht vor „letzte N Tage“ und bleibt beim Wechsel des
+Reiters, beim Sortieren und auf dem Rückweg von der Detailseite erhalten.
+
+Gefiltert wird nur die **Anzeige**. Einlesen und Suche bleiben, wie sie sind:
+Die Suche geht weiter über alles.
+
 ### Eine bestimmte Rechnung suchen
 
 Über dem Filter steht ein Suchfeld. Es durchsucht die Arbeitsliste nach
@@ -223,7 +253,8 @@ geht aber auch nicht ohne Blick hinaus.
 
 In OPERA wird **nur nach Nummern gesucht**, nicht nach Namen. Für eine
 Namenssuche fehlt dort der passende Index; sie würde die ganze Tabelle lesen
-und Sekunden dauern. Namen findet man in der Arbeitsliste.
+und Sekunden dauern. Namen findet man in der Arbeitsliste — in beiden Schreibweisen: „Mueller“
+findet auch „Müller“ und umgekehrt.
 
 ## Die Automatik
 
@@ -241,6 +272,17 @@ Verschickt wird nur, was **einen Empfänger hat** und **beide Prüfungen besteht
 Rechnungen im Status **prüfung** greift die Automatik grundsätzlich nicht auf,
 auch nicht nach Ablauf der Wartezeit. Sie warten auf einen Menschen.
 
+Die Automatik legt eine Rechnung kurz vor dem Versand selbst in die Prüfung,
+wenn
+
+- auf ihr ein **Zahlungscode** steht, der beim letzten Speichern der Seite
+  „Zahlungsarten“ nicht zu sehen war, oder
+- ihre **Zahlungsbuchungen mehr ergeben als der Rechnungsbetrag**.
+
+Dann könnte „bereits gezahlt“ falsch sein, und der Kunde bekäme einen
+bezahlten Betrag noch einmal angefordert. Nach dem Einordnen die Rechnung mit
+„Prüfung abgeschlossen“ freigeben. Im Testlauf ändert sich am Status nichts.
+
 > **Testlauf:** Solange dieser Schalter gesetzt ist, wird alles vorbereitet und
 > geprüft, aber **nichts verschickt**. So lässt sich die Anwendung gefahrlos
 > beobachten. In der Kopfzeile steht dann „Automatik an · Testlauf".
@@ -252,12 +294,15 @@ auch nicht nach Ablauf der Wartezeit. Sie warten auf einen Menschen.
 
 ## Sicherheitsnetze
 
-Vier Dinge verhindern, dass etwas Falsches hinausgeht:
+Diese Dinge verhindern, dass etwas Falsches hinausgeht:
 
 1. **Erlaubte Empfänger** — solange diese Liste gefüllt ist, geht keine Mail an
    eine Adresse außerhalb. Auch nicht aus der Automatik, und **auch nicht als
    Blindkopie**: Ein Tippfehler in der BCC-Adresse schickt sonst eine
-   Kundenrechnung unbemerkt an einen Fremden
+   Kundenrechnung unbemerkt an einen Fremden. Leer heißt: keine Beschränkung.
+   Das Beispiel `@beispiel.de` im Feld ist nur ein grauer Hinweis; steht es in
+   einer älteren Installation noch als echter Wert dort, sagt die
+   Konfigurationsseite das an
 2. **Testlauf** — bereitet alles vor, verschickt nichts
 3. **Wartezeit** — Zeit zum Eingreifen, bevor die Automatik zugreift
 4. **Doppelte Prüfung** — rechnerisch und mit dem offiziellen Prüfprogramm.
@@ -269,6 +314,8 @@ Vier Dinge verhindern, dass etwas Falsches hinausgeht:
 6. **Verschlüsselte Verbindung zum Mailserver**, mit Prüfung des Zertifikats.
    Lehnt der Mailserver den Kunden ab, gilt die Rechnung **nicht** als
    versendet — auch wenn die Blindkopie im Haus ankommt
+7. **Zahlungen** — ein unbekannter Zahlungscode oder unplausible Zahlungen
+   halten die Automatik an (siehe „Die Automatik“)
 
 ---
 
@@ -359,11 +406,14 @@ an Firmen-, Reisebüro- und Quellkarteien.
    `UDFC05`, und speichern. Die Karte zeigt danach, aus welchem Feld gelesen
    wird — oder in Rot, dass keines eingestellt ist.
 
-Die Anwendung prüft jeden Wert, ob er wie eine Leitweg-ID aufgebaut ist
-(Ziffern, Bindestrich, zweistellige Prüfziffer, höchstens 46 Zeichen). OPERA
-selbst prüft an dem Feld nichts. Passt ein Wert nicht, wird er **nicht**
-benutzt, und die Rechnung bekommt einen Prüfhinweis — sonst ginge ein
-Tippfehler als Behördenadresse hinaus.
+**Das Feld nimmt auch eine gewöhnliche Käuferreferenz auf.** Was dort steht,
+geht ungeprüft als BT-10 hinaus — eine Leitweg-ID ebenso wie eine Kostenstelle
+oder eine feste Bestellnummer des Kunden. Die Detailseite zeigt, was es ist:
+„Leitweg-ID“, wenn der Wert so aufgebaut ist (Ziffern, Bindestrich,
+zweistellige Prüfziffer), sonst „Feld … der Firmenkartei (Käuferreferenz)“.
+Sieht ein Wert wie eine Leitweg-ID aus, passt aber nicht zu ihrem Aufbau
+(vermutlich vertippt), steht dort ein Hinweis — die Rechnung geht trotzdem
+hinaus. Über 80 Zeichen wird gekürzt und vermerkt.
 
 > **Mitgliedschaften taugen dafür nicht.** OPERA bietet sie nur an der
 > Gastkartei an, nicht an der Firmenkartei. Ein Mitgliedschaftstyp für die
@@ -374,7 +424,7 @@ das Feld BT-10 muss trotzdem gefüllt sein. Die Anwendung nimmt deshalb den
 ersten Wert, den sie findet:
 
 1. **von Hand eingetragen** auf der Detailseite der Rechnung (siehe unten)
-2. **Leitweg-ID** aus dem Feld an der Firmenkartei
+2. **Feld an der Firmenkartei** — Leitweg-ID oder Käuferreferenz
 3. **Feld in der Reservierungsmaske** für die Käuferreferenz (technisch
    `FOLIO_TEXT1`; je nach Einrichtung beschriftet als „XRechnung" oder „Buyer
    Reference1"). Hier trägt der Empfang die Bestellnummer des Firmenkunden ein.
@@ -382,10 +432,10 @@ ersten Wert, den sie findet:
 5. **Ersatzwert** — die Vorlage des Hauses, voreingestellt der Satz
    „Musterhotel Berlin ReservNr.: 3000001"
 
-Eine gepflegte Leitweg-ID geht also **vor** dem Reservierungsfeld. Hat eine
-Behörde je Auftrag eine andere Leitweg-ID, bleibt das Profilfeld leer, und die
-Nummer kommt ins Reservierungsfeld — dann wird sie allerdings nicht als
-Leitweg-ID geprüft.
+**Jeder Eintrag im Feld der Firmenkartei geht vor dem Reservierungsfeld.**
+Braucht eine Firma oder Behörde je Buchung eine eigene Bestellnummer oder
+Leitweg-ID, bleibt das Feld an ihrer Kartei leer, und die Nummer kommt ins
+Reservierungsfeld. Nur ein Eintrag von Hand auf der Detailseite geht vor.
 
 **BT-10 muss nicht numerisch sein.** Die Norm verlangt nur, dass das Feld
 gefüllt ist — was darin steht, ist freier Text. Der Ersatzwert ist deshalb
@@ -468,16 +518,102 @@ Reservierung, sondern nur ein Kürzel wie `GRO020926` — dann steht gar keine
 Zeile da, statt einer, die eine Person dieses Namens behauptet. Die große
 Mehrheit der Rechnungen trägt einen Gastnamen; die Ausnahme sind Gruppen.
 
-**Der Zeitraum ist der Aufenthalt, nicht die Abrechnung.** Das ist ein
-Unterschied: Bei einer Anzahlung beginnt die Abrechnung mit deren Buchung,
-mitunter Jahre vor der Anreise. Rechnung und Gastzeile nennen deshalb den
-Zeitraum aus der Reservierung — das ist auch der Leistungszeitraum, den § 14
-UStG auf der Rechnung verlangt. Hängt keine Reservierung am Beleg, gilt
-ersatzweise der Abrechnungszeitraum.
+**Die Gastzeile nennt den Aufenthalt, nicht die Abrechnung.** Bei einer
+Anzahlung beginnt die Abrechnung mit deren Buchung, mitunter Jahre vor der
+Anreise; die Gastzeile nennt deshalb Anreise und Abreise aus der Reservierung.
+
+**Der Leistungszeitraum der Rechnung** (BT-73/74, § 14 UStG) ist dagegen der
+**erste bis letzte Buchungstag der Leistungen** auf dieser Rechnung — bei einer
+Nebenrechnung für die Minibar also nur der Tag der Minibar, nicht der ganze
+Aufenthalt. Auslagen zählen mit, Zahlungen nicht. Storno- und Rabattbuchungen
+dehnen den Zeitraum nicht, außer bei einer reinen Gutschrift. Gibt es keine
+Buchungstage, gilt der Aufenthalt.
+
+Der Gastname kommt, wie alle Namen, auf Wunsch aus dem **Alternate Name** des
+Profils (siehe „Name und USt-IdNr. des Käufers“).
 
 Wichtig zum Verständnis: Der Gast hängt an der **Reservierung**, der Zahler am
 **Folio**. Gerade bei Firmenrechnungen sind das zwei verschiedene Personen —
 und genau deshalb ist die Angabe dort wertvoll.
+
+---
+
+## Name und USt-IdNr. des Käufers
+
+**Firmenname (BT-44/BT-45).** Die zweite und dritte Namenszeile des
+Firmenprofils (`NAME2`, `NAME3`) gehören zum Namen: Ein auf zwei Zeilen
+umgebrochener Firmenname oder eine eigens gepflegte Rechtsform („GmbH & Co.
+KG“) steht vollständig in der XRechnung. Übernommen wird, was am Profil steht,
+ohne Filter — steht dort eine Abteilung oder ein Ansprechpartner, gehört das
+in OPERA korrigiert. Nicht angehängt wird, was schon im Namen steht, und
+nichts, wenn auf dem Beleg eine andere Firma steht als die des Profils.
+
+**Umlaute: Alternate Name.** OPERA führt Namen oft ohne Umlaute („Mueller“).
+Die richtige Schreibweise steht dann im **Alternate Name** des Profils. Ist er
+gefüllt, gilt er überall, wo die Anwendung Namen liest: Käufername, Gastname,
+Arbeitsliste, Suche, Detailseite, Zahlungsanforderung. Für den Käufernamen
+nur, wenn der Name auf dem Beleg der Name *dieses* Profils ist. Abschalten
+lässt sich das unter Konfiguration → „Leitweg-ID und Käuferreferenz“ →
+„Alternate Name aus OPERA verwenden“, etwa wenn ein Haus das Feld für eine
+andere Schrift nutzt.
+
+**USt-IdNr. des Käufers (BT-48).** Ist am Profil des Zahlers das Feld für die
+Steuernummer (`TAX1_NO`) gefüllt, steht der Wert als USt-IdNr. in der
+XRechnung — aber nur, wenn er mit einer echten Länderkennung beginnt
+(`DE123456789`, `ATU…`). Leerzeichen, Punkte und Bindestriche fallen weg. Eine
+Steuernummer ohne Länderkennung würde die ganze Rechnung ungültig machen; sie
+bleibt draußen, und die Detailseite sagt warum.
+
+---
+
+## Bereits gezahlt und Zahlungsarten
+
+**Bereits gezahlt (BT-113)** ist die Summe der einzelnen Zahlungsbuchungen auf
+der Rechnung, dazu die Anzahlungen. Der Zahlbetrag (BT-115) ist der Rest. Bar
+und Karte aus dem Rechnungskopf in OPERA bleiben als Gegenprobe; dort fehlen
+Überweisung, PayPal oder Paylink, und der Kunde bekäme einen bezahlten Betrag
+noch einmal angefordert.
+
+**Zahlungstext (BT-20).** Ist eine Rechnung vollständig bezahlt, steht in den
+Zahlungsbedingungen, wann und womit, etwa:
+
+> Rechnung bereits beglichen am 03.12.2026 mit 1.100,00 EUR Visa sowie am
+> 04.12.2026 mit 50,50 EUR Bar
+
+oder „Rechnung per Vorauszahlung beglichen # 1400005“ bei einer Anzahlung.
+Die Zahlart ist die Bezeichnung des Codes in OPERA ohne Vorsatz der Kasse
+(„SumUp - Visa“ wird „Visa“), nie der Buchungstext. Keinen Text gibt es bei
+offenem Betrag, Gutschrift, Erstattung oder wenn die Zahlungen nicht zum
+gezahlten Betrag passen — lieber keiner als ein falscher.
+
+**Welche Codes zählen als Zahlung?** Das ist von Haus zu Haus verschieden —
+deshalb die Seite **Konfiguration → Zahlungsarten einrichten**, einmal pro Haus:
+
+1. **„In der Datenbank nachsehen“** liest alle Zahlungscodes des Hauses aus
+   OPERA, mit der Zahl der Buchungen der letzten 90 Tage. Nur lesend.
+2. Ankreuzen, was als Zahlung zählt. **Keine Zahlung** sind City Ledger (das
+   ist der offene Betrag), der Übertrag einer Anzahlung und Korrekturen.
+   Codes, die OPERA selbst so führt, zeigt die Spalte „OPERA-Parameter“; sie
+   sind nicht vorgekreuzt. **Loyalty-Punkte** (etwa „Loyalty Reward“) entscheidet
+   das Haus.
+3. Auf Wunsch einen eigenen **Namen** je Code für den Zahlungstext.
+4. **„Auswahl übernehmen“** speichern — oder „Auf die Vorgabe zurücksetzen“.
+
+Solange das nicht geschehen ist, zeigen Übersicht und Konfiguration einen
+Hinweis, und es gilt eine Vorgabe. Sie erkennt City Ledger und den Übertrag
+der Anzahlung an OPERA selbst, unabhängig von der Codenummer; andere
+hauseigene Codes (etwa „Advanced Deposit“) kann sie nicht kennen.
+
+**Neue Codes.** Beim Speichern merkt sich die Anwendung alle gezeigten Codes.
+Legt das Haus später einen neuen an — ein neues Kartenterminal, eine neue
+Zahlart — und steht er auf einer Rechnung, versendet die Automatik diese nicht,
+sondern legt sie in die Prüfung. Dann die Seite öffnen, nachsehen, den Code
+einordnen, speichern und die Rechnung freigeben.
+
+**Sicherung.** Ergeben Zahlungen plus City Ledger mehr als den
+Rechnungsbetrag, zählt vermutlich ein Code als Zahlung, der keine ist. Dann
+gilt Bar + Karte aus dem Kopf, es gibt keinen Zahlungstext, die Detailseite
+sagt warum, und die Automatik hält die Rechnung an.
 
 ---
 
