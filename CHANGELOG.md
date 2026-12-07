@@ -13,6 +13,37 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.5.6] – 2026-12-07
+
+**Zahlungsarten: unabhängig von den Codenummern des Hauses**
+- Ohne eigene Auswahl auf der Seite „Zahlungsarten“ zählen jetzt auch dann
+  keine Nicht-Zahlungen, wenn ein Haus andere Codenummern hat. Erkannt wird
+  das an OPERA selbst:
+  - Codes aus den OPERA-Parametern `AR_SETTLE_CODE` (City Ledger),
+    `DEPOSIT_LED_TRX_CODE` und `DEPOSIT_LED_TAX_TRX_CODE` (Übertrag der
+    Anzahlung) sowie `PAYMENT CORRECTION CODE`;
+  - Buchungen mit City-Ledger-Nummer (`AR_NUMBER`, `AR_LED_DEBIT`) oder
+    Übertragskennung (`TRX_NO_HEADER`).
+  Die bisherige Nummernliste (`keine_zahlung_codes`) gilt zusätzlich weiter.
+  Die Spaltenprüfung gilt auch mit eigener Auswahl. Kennt eine OPERA die
+  Parametertabelle oder eine Spalte nicht, geht es ohne sie weiter; bei
+  anderen Fehlern (Netz) gibt es keinen Zahlungstext, wie bisher.
+- Die Seite „Zahlungsarten“ zeigt zu jedem Code den OPERA-Parameter, falls
+  OPERA ihn als Nicht-Zahlung führt, und kreuzt ihn nicht vor.
+
+**Neue Zahlungscodes halten die Automatik an**
+- Beim Speichern der Seite merkt sich die Anwendung alle dort gezeigten
+  Codes. Steht auf einer Rechnung später ein anderer, versendet die Automatik
+  sie nicht, sondern legt sie in die Prüfung, mit Hinweis auf der
+  Detailseite. Nach dem Einordnen die Rechnung freigeben; von Hand senden
+  geht immer. Im Testlauf ändert sich am Status nichts.
+- Ebenso, wenn die Zahlungsbuchungen mehr ergeben als den Rechnungsbetrag.
+
+**Hinweis, solange nicht eingerichtet**
+- Übersicht und Konfiguration zeigen einen Hinweis, bis die Zahlungsarten
+  einmal gespeichert sind. Wer 1.5.5 schon eingerichtet hatte, speichert
+  bitte einmal neu, damit die Erkennung neuer Codes greift.
+
 ## [1.5.5] – 2026-12-04
 
 **Zahlungstext (BT-20) bei beglichenen Rechnungen**

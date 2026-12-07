@@ -94,6 +94,19 @@ def unter_mindestbetrag(brutto: float, grenze: float) -> str:
             "wird nicht automatisch versendet")
 
 
+def zahlungen_grund(kopf: dict) -> str:
+    """Warum die Zahlungen einer Rechnung nicht sicher eingeordnet sind — oder
+    "" wenn doch. Fuer die Automatik (zurueckhalten) und die Detailseite."""
+    unbekannt = kopf.get("zahlungscodes_unbekannt") or []
+    if unbekannt:
+        return ("Zahlungscode " + ", ".join(unbekannt) + " ist noch nicht eingeordnet — "
+                "unter Konfiguration → Zahlungsarten einordnen, speichern und die Rechnung freigeben")
+    if kopf.get("zahlungen_unplausibel"):
+        return ("Zahlungsbuchungen ergeben mehr als den Rechnungsbetrag — "
+                "Konfiguration → Zahlungsarten prüfen, dann die Rechnung freigeben")
+    return ""
+
+
 def zur_pruefung(bill_no: int, grund: str) -> None:
     """Einen Beleg in die Sichtpruefung legen und den Grund DAZUschreiben.
 
@@ -1165,6 +1178,20 @@ def _versenden(cfg: dict, bill_no: int, benutzer: str) -> str:
         zur_pruefung(bill_no, GRUPPE_UNGEPRUEFT)
         store.protokoll("pruefung", GRUPPE_UNGEPRUEFT, bill_no=bill_no, benutzer=benutzer)
         return "pruefung"
+
+    # Zahlungen, die nicht sicher eingeordnet sind (seit 1.5.6): ein Code, den
+    # auf der Seite "Zahlungsarten" noch niemand gesehen hat, oder Zahlungen,
+    # die mehr ergeben als der Rechnungsbetrag. Dann kann "bereits gezahlt"
+    # (BT-113) falsch sein und der Kunde einen bezahlten Betrag noch einmal
+    # angefordert bekommen. Nur die Automatik haelt an; eine Freigabe von
+    # Hand oder das Senden von Hand geht.
+    # Im Testlauf aendert sich am Status nichts — auch hier nicht.
+    if automatisch and not satz.get("freigabe_am") and not cfg["automatik"].get("testlauf"):
+        grund = zahlungen_grund(daten.get("header") or {})
+        if grund:
+            zur_pruefung(bill_no, grund)
+            store.protokoll("pruefung", grund, bill_no=bill_no, benutzer=benutzer)
+            return "pruefung"
 
     if cfg["automatik"].get("testlauf"):
         # Der Status bleibt, wie er ist; vermerkt wird nur, dass der Beleg im

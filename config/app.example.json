@@ -115,6 +115,8 @@
     "_zahlungscodes_hinweis": "Werden auf der Seite 'Zahlungsarten einrichten' gesetzt. zahlungscodes: genau diese TRX_CODEs zaehlen als Zahlung (leer = Vorgabe: Gruppe PAY ohne keine_zahlung_codes). zahlart_namen: eigener Name je Code im Zahlungstext, z. B. {\"9280\": \"Bonuspunkte\"}.",
     "zahlungscodes": [],
     "zahlart_namen": {},
+    "_zahlungscodes_bekannt_hinweis": "Wird beim Speichern der Seite 'Zahlungsarten einrichten' gesetzt: alle Codes, die dort zu sehen waren. Steht auf einer Rechnung ein anderer, versendet die Automatik sie nicht, sondern legt sie in die Pruefung. Leer = noch nicht eingerichtet (Hinweis auf der Uebersicht).",
+    "zahlungscodes_bekannt": [],
     "_anzahlungscodes_hinweis": "ZUSAETZLICHE Umsatzcodes, an denen eine Anzahlung erkannt wird — leer lassen ist die Vorgabe und der Normalfall. Entschieden wird ueber anzahlung_status: Anzahlungen sind eigene Belege am selben FOLIO_NO. Fuehrt ein Haus sie stattdessen als Umbuchung INNERHALB desselben Belegs, greift die Statusregel nicht — dann kommen die Codes hier hinein, und eine Rechnung gilt auch dann als angezahlt, wenn sie eine Buchung mit einem dieser Codes traegt. Welche Codes das eigene Haus benutzt, zeigt die Konfigurationsseite auf Knopfdruck (Abfrage sql/opera/anzahlungscodes.sql, ein Jahr). Dort steht auch, welche davon blosse ZAHLUNGSARTEN sind (Karte, Ueberweisung) — die gehoeren nicht hierher. Nicht raten: Eine von Hand gepflegte Liste war der vorherige Weg und ausgerechnet um die drei haeufigsten Codes unvollstaendig.",
     "anzahlungscodes": []
   },

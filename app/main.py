@@ -378,6 +378,7 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
         sortieren=sortieren if sortieren in store.SORTIERBAR else "",
         richtung=("auf" if (richtung or "").lower() == "auf" else "ab"),
         ohne_adresse=ohne_adresse,
+        zahlungsarten_offen=not opera.zahlungscodes_bekannt(cfg),
         # Aufgaben aus der Nachpruefung: versendete Rechnungen, die in OPERA
         # inzwischen storniert sind oder einen anderen Empfaenger haben.
         aufgaben=store.offene_aufgaben(),
@@ -958,6 +959,7 @@ def konfiguration(request: Request, meldung: str = ""):
     return seiten.TemplateResponse(request, "konfiguration.html", _kontext(
         request, cfg=config.oeffentlich(cfg), meldung=meldung,
         hotel_opera=hotel_opera, vorlage_beispiel=vorlage_beispiel,
+        zahlungsarten_offen=not opera.zahlungscodes_bekannt(cfg),
         haus_eigen=opera.eigener_hausname(p),
         vorlage_platzhalter=opera.VORLAGE_PLATZHALTER,
         schalter=[f"{s}.{f}" for s, f in SCHALTER],
@@ -1568,13 +1570,15 @@ def einrichtung_zahlungsarten(request: Request, pruefen: str = "", meldung: str 
         code = str(z.get("trx_code") or "").strip()
         z["trx_code"] = code
         z["zaehlt"] = (code in liste) if liste else (
-            str(z.get("gruppe") or "").upper() == "PAY" and code not in keine)
+            str(z.get("gruppe") or "").upper() == "PAY" and code not in keine
+            and not z.get("parameter"))
         z["vorschlag"] = _xb.zahlart_text(z.get("bezeichnung"))
     gesehen = {z["trx_code"] for z in zeilen}
     eigene = ", ".join(c for c in liste if c not in gesehen) if zeilen else ""
     return seiten.TemplateResponse(request, "einrichtung_zahlungsarten.html", _kontext(
         request, zeilen=zeilen, fehler=fehler, geprueft=bool(pruefen), liste=liste,
-        keine=keine, namen=namen, eigene=eigene, meldung=meldung))
+        keine=keine, namen=namen, eigene=eigene, meldung=meldung,
+        eingerichtet=bool(opera.zahlungscodes_bekannt(cfg))))
 
 
 @app.post("/einrichtung/zahlungsarten")
@@ -1595,6 +1599,21 @@ async def einrichtung_zahlungsarten_speichern(request: Request):
                 else:
                     namen.pop(code, None)
     a["zahlart_namen"] = namen
+    # Alle Codes, die auf der Seite standen — angekreuzt oder nicht. Taucht
+    # spaeter auf einer Rechnung ein anderer auf, haelt die Automatik sie an
+    # (ablauf.zahlungen_grund). Nur mit geladener Liste: Ohne sie waere jeder
+    # Code "unbekannt".
+    if form.get("geladen"):
+        alle = [c.strip().upper() for c in form.getlist("alle") if c.strip()]
+        for w in re.split(r"[\s,;]+", form.get("eigene", "") or ""):
+            if w.strip() and w.strip().upper() not in alle:
+                alle.append(w.strip().upper())
+        gepruefte = opera._codes(alle)
+        if gepruefte is None:
+            return RedirectResponse("/einrichtung/zahlungsarten?pruefen=1&meldung=Unzulässiger Code — "
+                                    "nur Buchstaben und Ziffern", status_code=303)
+        if gepruefte:
+            a["zahlungscodes_bekannt"] = gepruefte
     if form.get("aktion") == "vorgabe":
         a["zahlungscodes"] = []
         text = "Vorgabe: Gruppe PAY ohne die bekannten Nicht-Zahlungen"

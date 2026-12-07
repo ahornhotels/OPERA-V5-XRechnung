@@ -458,6 +458,11 @@
   <p class="hinweis">Zahlbetrag 0,00 — die Rechnung ist durch die Anzahlung
      vollständig gedeckt. Sie ist trotzdem geschuldet und wird versendet.</p>
   {% endif %}
+  {% if daten.header and daten.header.zahlungscodes_unbekannt %}
+  <p class="klein pruefung">Zahlungscode {{ daten.header.zahlungscodes_unbekannt|join(", ") }} ist noch
+  nicht eingeordnet — die Automatik versendet diese Rechnung erst nach Freigabe.
+  <a href="/einrichtung/zahlungsarten?pruefen=1">Zahlungsarten prüfen</a></p>
+  {% endif %}
   {% if daten.header and daten.header.prepaid_abweichung %}
   <p class="klein pruefung">{{ daten.header.prepaid_abweichung }}</p>
   {% endif %}

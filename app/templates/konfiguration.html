@@ -354,6 +354,10 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <p class="hinweis"><a href="/einrichtung/anzahlungen">Anzahlungen einrichten</a> —
     nachsehen, wie Ihr Haus Anzahlungen führt, und die Umsatzcodes übernehmen,
     falls die Erkennung über den Belegstatus bei Ihnen nicht greift.</p>
+    {% if zahlungsarten_offen %}
+    <p class="hinweis aufgabe"><strong>Noch nicht eingerichtet:</strong> Bitte die Zahlungsarten einmal
+    nachsehen und speichern. Bis dahin gilt eine Vorgabe, die zu Ihrem Haus nicht passen muss.</p>
+    {% endif %}
     <p class="hinweis"><a href="/einrichtung/zahlungsarten">Zahlungsarten einrichten</a> —
     welche Zahlungscodes als Zahlung zählen (bereits gezahlt BT-113, Zahlungstext BT-20),
     etwa Loyalty-Punkte, und unter welchem Namen sie im Zahlungstext stehen.</p>

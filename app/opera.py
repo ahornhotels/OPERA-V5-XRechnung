@@ -256,21 +256,118 @@ def _codes(roh) -> list[str] | None:
     return list(dict.fromkeys(codes))
 
 
-def zahlung_filter(cfg: dict | None = None) -> str:
+# OPERA-Parameter, deren Wert ein Code ist, der KEINE Zahlung ist. Die Namen
+# sind OPERA-Standard und in jedem Haus gleich, die Codes nicht (Messung am
+# Livesystem, 07.12.2026). Dieselbe Liste steht in
+# sql/opera/zahlungscodes_parameter.sql.
+PARAMETER_KEINE_ZAHLUNG = ("AR_SETTLE_CODE", "DEPOSIT_LED_TRX_CODE",
+                           "DEPOSIT_LED_TAX_TRX_CODE", "PAYMENT CORRECTION CODE")
+
+
+# Fehlt einer OPERA die Parametertabelle oder eine der Spalten, merkt sich das
+# der Prozess, statt es bei jeder Rechnung neu zu versuchen (rechnung()).
+_ZAHLUNG_OHNE = {"parameter": False, "spalten": False}
+
+
+def zahlung_filter(cfg: dict | None = None, parameter: bool = True, spalten: bool = True) -> str:
     """Die Bedingung fuer echte Zahlungen in invoice_payments.sql.
 
     Ist auf der Seite "Zahlungsarten" eine Liste gewaehlt
     (auswahl.zahlungscodes), gilt genau sie — auch Codes ausserhalb der Gruppe
     PAY, etwa Loyalty-Punkte. Sonst die Vorgabe: Gruppe PAY ohne
-    auswahl.keine_zahlung_codes."""
-    roh = ((cfg or config.laden()).get("auswahl") or {}).get("zahlungscodes")
+    auswahl.keine_zahlung_codes und ohne die Codes, die OPERA in seinen
+    Parametern als Nicht-Zahlung fuehrt (PARAMETER_KEINE_ZAHLUNG; die Namen
+    sind in jedem Haus gleich, die Nummern nicht).
+
+    In BEIDEN Faellen zaehlen seit 1.5.6 Zeilen mit AR_NUMBER oder
+    AR_LED_DEBIT (City Ledger) oder TRX_NO_HEADER (Uebertrag der Anzahlung
+    beim Check-in) nie — am Livesystem sind diese Spalten auf echten Zahlungen
+    zu 0 % gefuellt. Sonst fiele der Schutz weg, sobald ein Haus die Seite
+    speichert.
+
+    parameter=False / spalten=False lassen die Teile weg, fuer eine OPERA ohne
+    die Parametertabelle bzw. ohne die Spalten."""
+    c = cfg or config.laden()
+    zeile = (" AND ft.ar_number IS NULL AND ft.ar_led_debit IS NULL"
+             " AND ft.trx_no_header IS NULL") if spalten else ""
+    roh = (c.get("auswahl") or {}).get("zahlungscodes")
     liste = _codes(roh)
     if liste is None:
         log.error("auswahl.zahlungscodes enthaelt unzulaessige Werte %s — es gilt die Vorgabe", roh)
     elif liste:
-        return "tc.trx_code IN (" + ", ".join(f"'{c}'" for c in liste) + ")"
-    keine = ", ".join(f"'{c}'" for c in keine_zahlung_codes(cfg))
-    return f"tc.tc_group = 'PAY' AND tc.trx_code NOT IN ({keine})"
+        return "tc.trx_code IN (" + ", ".join(f"'{x}'" for x in liste) + ")" + zeile
+    keine = ", ".join(f"'{x}'" for x in keine_zahlung_codes(c))
+    bedingung = f"tc.tc_group = 'PAY' AND tc.trx_code NOT IN ({keine})" + zeile
+    if parameter:
+        namen = ", ".join(f"'{n}'" for n in PARAMETER_KEINE_ZAHLUNG)
+        bedingung += (" AND tc.trx_code NOT IN (SELECT pv.parameter_value FROM "
+                      f"{_schema(c)}.application_parameter_values_e pv"
+                      " WHERE pv.resort = ft.resort"
+                      f" AND pv.parameter_name IN ({namen})"
+                      " AND pv.parameter_value IS NOT NULL)")
+    return bedingung
+
+
+def zahlungen_lesen(cfg: dict, je_beleg: dict) -> list[dict]:
+    """Alle Zahlzeilen eines Belegs (invoice_payments.sql).
+
+    Zurueckgefallen wird NUR, wenn OPERA die Tabelle oder Spalte nicht kennt
+    (ORA-00942, ORA-01031 fuer die Parametertabelle, ORA-00904 fuer eine
+    Spalte) — und das merkt sich der Prozess. Jeder andere Fehler (Netz,
+    Zeitueberschreitung) geht nach oben: Ein Wiederholen OHNE die Pruefungen
+    liesse City Ledger stillschweigend als Zahlung zaehlen."""
+    vorlage = _sql("invoice_payments.sql", cfg)
+    while True:
+        mit_p = not _ZAHLUNG_OHNE["parameter"]
+        mit_s = not _ZAHLUNG_OHNE["spalten"]
+        filt = zahlung_filter(cfg, parameter=mit_p, spalten=mit_s)
+        try:
+            return db.abfrage(vorlage.replace("@ZAHLUNG_FILTER@", filt), je_beleg)
+        except Exception as e:
+            text = str(e)
+            if "application_parameter_values_e" in filt and ("ORA-00942" in text or "ORA-01031" in text):
+                # Gemerkt wird es erst, wenn es OHNE die Tabelle geht — sonst
+                # lag es an einer anderen Tabelle, und die Parameter blieben
+                # fuer immer aus.
+                ohne = zahlung_filter(cfg, parameter=False, spalten=mit_s)
+                zeilen = db.abfrage(vorlage.replace("@ZAHLUNG_FILTER@", ohne), je_beleg)
+                _ZAHLUNG_OHNE["parameter"] = True
+                log.warning("OPERA-Parameter fuer Zahlungscodes nicht lesbar (%s) — weiter ohne sie",
+                            text.splitlines()[0] if text else "")
+                return zeilen
+            if "ORA-00904" in text and (mit_p or mit_s):
+                # Welche Spalte fehlt, ist an der Meldung nicht sicher zu
+                # erkennen: beide Zusaetze weg, die Nummernliste bleibt.
+                _ZAHLUNG_OHNE.update(parameter=True, spalten=True)
+                log.warning("Spalte fuer die Zahlungserkennung fehlt (%s) — weiter mit der Nummernliste",
+                            text.splitlines()[0] if text else "")
+                continue
+            raise
+
+
+def zahlungscodes_bekannt(cfg: dict | None = None) -> list[str]:
+    """Alle Codes, die beim letzten Speichern der Seite "Zahlungsarten" zu
+    sehen waren — angekreuzt oder nicht. Leer heisst: noch nie eingerichtet
+    (oder vor 1.5.6). Dann gibt es keine Pruefung auf unbekannte Codes."""
+    roh = ((cfg or config.laden()).get("auswahl") or {}).get("zahlungscodes_bekannt")
+    return [x.upper() for x in (_codes(roh) or [])]
+
+
+def zahlungscodes_parameter(cfg: dict) -> dict[str, str]:
+    """Code -> OPERA-Parameter, fuer die Codes, die laut OPERA keine Zahlung
+    sind. Leer, wenn die Parametertabelle nicht lesbar ist."""
+    try:
+        zeilen = db.abfrage(_sql("zahlungscodes_parameter.sql", cfg),
+                            {"resort": cfg["property"]["resort"]})
+    except Exception:
+        log.exception("OPERA-Parameter fuer Zahlungscodes nicht lesbar")
+        return {}
+    aus: dict[str, str] = {}
+    for z in zeilen or []:
+        code = str(z.get("trx_code") or "").strip().upper()
+        if code:
+            aus.setdefault(code, str(z.get("parameter") or "").strip())
+    return aus
 
 
 def zahlart_namen(cfg: dict | None = None) -> dict[str, str]:
@@ -300,6 +397,11 @@ def zahlungscodes_ermitteln(cfg: dict, tage: int = 90) -> list[dict]:
         if code and code not in gesehen:
             benutzt.append(dict(z, trx_code=code, buchungen=0))
             gesehen.add(code)
+    # Was OPERA selbst als Nicht-Zahlung fuehrt (City Ledger, Uebertrag der
+    # Anzahlung, Korrektur) — die Seite zeigt den Parameter dazu.
+    parameter = zahlungscodes_parameter(cfg)
+    for z in benutzt:
+        z["parameter"] = parameter.get(str(z.get("trx_code") or "").strip().upper(), "")
     return benutzt
 
 
@@ -423,7 +525,9 @@ def abfragen_pruefen(cfg: dict) -> list[str]:
                 continue
             sql = sql.replace("@SPALTE@", spalten[0])
         if "@ZAHLUNG_FILTER@" in sql:
-            sql = sql.replace("@ZAHLUNG_FILTER@", zahlung_filter(cfg))
+            # Ohne die Parametertabelle: Die ist optional (zahlungen_lesen
+            # faellt ohne sie zurueck) und wird unten eigens geprueft.
+            sql = sql.replace("@ZAHLUNG_FILTER@", zahlung_filter(cfg, parameter=False))
         if name == "invoice_list.sql":
             sql = _mit_anzahlungscodes(_mit_firmenprofilen(
                 _mit_udf(sql, p.get("udf_erechnung", "")), cfg), cfg)
@@ -436,6 +540,11 @@ def abfragen_pruefen(cfg: dict) -> list[str]:
             db.abfrage(f"SELECT * FROM (\n{sql}\n) WHERE ROWNUM < 1", binds)
         except Exception as e:
             meldung = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            if name == "zahlungscodes_parameter.sql":
+                # Optional: Ohne die Tabelle gilt die Nummernliste. Kein
+                # Befund, der wie ein Hindernis aussieht.
+                log.warning("Optional, nicht lesbar: %s: %s", name, meldung)
+                continue
             befunde.append(f"{name}: {meldung}")
     return befunde
 
@@ -1718,17 +1827,30 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
                               "anzahlung_status": anzahlung_status(cfg)})
     # Die einzelnen Zahlungen fuer den Zahlungstext (BT-20). Nicht lesbar ->
     # None: Dann gibt es keinen Text, die Rechnung selbst entsteht trotzdem.
+    # Seit 1.5.6 kommen alle Zahlzeilen; ZAEHLT trennt die echten Zahlungen
+    # von City Ledger, Uebertraegen und Codes, die das Haus nicht gewaehlt hat.
     try:
-        zahlungen = db.abfrage(_sql("invoice_payments.sql", cfg).replace(
-            "@ZAHLUNG_FILTER@", zahlung_filter(cfg)), je_beleg)
+        zahlzeilen = zahlungen_lesen(cfg, je_beleg)
+    except Exception:
+        log.exception("Zahlungen zu Beleg %s nicht lesbar — kein Zahlungstext", bill_no)
+        zahlzeilen = None
+    if zahlzeilen is None:
+        zahlungen = None
+    else:
+        # Fehlt ZAEHLT (aeltere Fassung der Abfrage), zaehlt die Zeile.
+        zahlungen = [z for z in zahlzeilen
+                     if z.get("zaehlt") is None or int(_zahl(z.get("zaehlt"))) == 1]
         namen = zahlart_namen(cfg)
-        for z in zahlungen or []:
+        for z in zahlungen:
             eigen = namen.get(str(z.get("code") or "").strip())
             if eigen:
                 z["zahlart"], z["zahlart_fest"] = eigen, True
-    except Exception:
-        log.exception("Zahlungen zu Beleg %s nicht lesbar — kein Zahlungstext", bill_no)
-        zahlungen = None
+        bekannt = set(zahlungscodes_bekannt(cfg))
+        if bekannt:
+            neu = sorted({str(z.get("code") or "").strip().upper() for z in zahlzeilen}
+                         - bekannt - {""})
+            if neu:
+                kopf["zahlungscodes_unbekannt"] = neu
 
     # --- Konfigurationswerte ergaenzen, die OPERA nicht fuehrt ---------------
     # USt-IdNr., IBAN und BIC ohne Leerzeichen: Von Hand eingetragen stehen sie
