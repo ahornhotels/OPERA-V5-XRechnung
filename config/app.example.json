@@ -110,6 +110,11 @@
     "mindestbetrag_brutto": 0,
     "_anzahlung_status_hinweis": "Wie OPERA einen Anzahlungsbeleg kennzeichnet. Anzahlungen sind eigene Belege am selben FOLIO_NO; die Spalte FOLIO$_TAX.STATUS kennt nur OK, DEPOSIT, VOID und ZERO — englisch auch in deutschsprachigen Installationen, also Systemkonstanten. Nachgesehen wurde das an EINER Installation; schreibt eine andere OPERA-Version es anders, wird der Wert hier geaendert. Leer lassen bedeutet DEPOSIT. Davon haengt ab, ob eine Schlussrechnung mit Kopfbetrag 0,00 als durch Anzahlungen gedeckt erkannt oder als Nullbeleg zurueckgelegt wird.",
     "anzahlung_status": "DEPOSIT",
+    "_keine_zahlung_hinweis": "Zahlungscodes (TRX_CODE, Gruppe PAY), die fuer den Zahlungstext BT-20 NICHT als Zahlung zaehlen: City Ledger, Uebertrag der Anzahlung, Korrekturen. Leer = Vorgabe 8990, 8997, 8998, 9002, 9104, 9105, 9557, 9990.",
+    "keine_zahlung_codes": [],
+    "_zahlungscodes_hinweis": "Werden auf der Seite 'Zahlungsarten einrichten' gesetzt. zahlungscodes: genau diese TRX_CODEs zaehlen als Zahlung (leer = Vorgabe: Gruppe PAY ohne keine_zahlung_codes). zahlart_namen: eigener Name je Code im Zahlungstext, z. B. {\"9280\": \"Bonuspunkte\"}.",
+    "zahlungscodes": [],
+    "zahlart_namen": {},
     "_anzahlungscodes_hinweis": "ZUSAETZLICHE Umsatzcodes, an denen eine Anzahlung erkannt wird — leer lassen ist die Vorgabe und der Normalfall. Entschieden wird ueber anzahlung_status: Anzahlungen sind eigene Belege am selben FOLIO_NO. Fuehrt ein Haus sie stattdessen als Umbuchung INNERHALB desselben Belegs, greift die Statusregel nicht — dann kommen die Codes hier hinein, und eine Rechnung gilt auch dann als angezahlt, wenn sie eine Buchung mit einem dieser Codes traegt. Welche Codes das eigene Haus benutzt, zeigt die Konfigurationsseite auf Knopfdruck (Abfrage sql/opera/anzahlungscodes.sql, ein Jahr). Dort steht auch, welche davon blosse ZAHLUNGSARTEN sind (Karte, Ueberweisung) — die gehoeren nicht hierher. Nicht raten: Eine von Hand gepflegte Liste war der vorherige Weg und ausgerechnet um die drei haeufigsten Codes unvollstaendig.",
     "anzahlungscodes": []
   },

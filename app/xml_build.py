@@ -376,7 +376,87 @@ def _normalisieren(rechnung: dict) -> dict:
     summen["payableamount"] = float(
         _dez(summen["invoicegross"]) - prepaid + _dez(summen.get("roundingamount")))
     aus["totals"] = summen
+    aus["zahlungstext"] = zahlungstext(rechnung, summen)
     return aus
+
+
+# --- BT-20: Zahlungstext bei beglichenen Rechnungen ----------------------------
+# Wie in Suite8-Slim 2.4.22 (Vorgabe des Hauses, 04.12.2026):
+#   nur Zahlungen:   "Rechnung bereits beglichen am 03.12.2026 mit 1.100,00 EUR
+#                     Visa sowie am 04.12.2026 mit 50,50 EUR Bar"
+#   nur Anzahlung:   "Rechnung per Vorauszahlung beglichen # 1400005 sowie # 1400009"
+#   beides:          "Rechnung per Vorauszahlung beglichen # 1400005 sowie am
+#                     03.12.2026 mit 183,04 EUR Visa"
+# Grundsatz: lieber kein Text als ein falscher.
+_ZAHLART_PRAEFIXE = ("Manual - ", "SumUp - ", "PAYLINK - ")
+_ZAHLART_DEUTSCH = {"cash": "Bar", "wire transfer": "Überweisung", "check": "Scheck",
+                    "cheque": "Scheck"}
+
+
+def zahlart_text(roh) -> str:
+    """Die Bezeichnung des Zahlungscodes, ohne Kassen-Vorsatz ("SumUp - Visa"
+    -> "Visa"), einige englische Namen auf Deutsch."""
+    text = " ".join(str(roh or "").split())
+    for vorsatz in _ZAHLART_PRAEFIXE:
+        if text.lower().startswith(vorsatz.lower()):
+            text = text[len(vorsatz):].strip()
+            break
+    return _ZAHLART_DEUTSCH.get(text.lower(), text)
+
+
+def _betrag_de(wert: Decimal) -> str:
+    return f"{wert:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _datum_de(iso) -> str:
+    teile = str(iso or "")[:10].split("-")
+    return f"{teile[2]}.{teile[1]}.{teile[0]}" if len(teile) == 3 else str(iso or "")
+
+
+def zahlungstext(rechnung: dict, summen: dict) -> str:
+    """BT-20 nur bei vollstaendig beglichener Rechnung (BT-115 = 0). Kein Text
+    bei Gutschriften, offenem Betrag, Erstattungen, unlesbaren Zahlungen oder
+    wenn die Zahlungen nicht zum bereits gezahlten Betrag (BT-113) passen."""
+    kopf = rechnung.get("header") or {}
+    if str(kopf.get("invoicetypecode") or "380") == "381" or kopf.get("ist_anzahlungsbeleg"):
+        return ""
+    if abs(_dez(summen.get("payableamount"))) > Decimal("0.005"):
+        return ""
+    zahlungen = rechnung.get("zahlungen")
+    if zahlungen is None or kopf.get("zahlungen_unplausibel"):
+        return ""
+    # Gleicher Tag, gleiche Zahlart (nach dem Kuerzen) -> eine Summe.
+    je: dict[tuple[str, str], Decimal] = {}
+    for z in zahlungen:
+        art = (" ".join(str(z.get("zahlart") or "").split()) if z.get("zahlart_fest")
+               else zahlart_text(z.get("zahlart")))
+        schluessel = (str(z.get("datum") or "")[:10], art)
+        je[schluessel] = je.get(schluessel, Decimal(0)) + _dez(z.get("betrag"))
+    je = {k: v.quantize(Decimal("0.01")) for k, v in je.items() if v.quantize(Decimal("0.01")) != 0}
+    if any(v < 0 for v in je.values()):
+        return ""
+    zahlsumme = sum(je.values(), Decimal(0))
+    # Anzahlungsbelege: Nummern fuer den Text; ihr Brutto steckt in BT-113,
+    # ausser sie sind als Abzug verrechnet.
+    nummern, anz_brutto = [], Decimal(0)
+    for a in rechnung.get("deposits") or []:
+        nr = str(a.get("billingreferenceid") or "").strip()
+        if nr and nr not in nummern:
+            nummern.append(nr)
+            anz_brutto += _dez(a.get("total_gross"))
+    im_prepaid = Decimal(0) if rechnung.get("anzahlung_abzuege") else anz_brutto
+    prepaid = _dez(summen.get("prepaidamount"))
+    if abs(zahlsumme + im_prepaid - prepaid) > Decimal("0.05"):
+        return ""
+    if not je and not nummern:
+        return ""
+    waehrung = kopf.get("documentcurrencycode") or "EUR"
+    teile_zahlung = [f"am {_datum_de(d)} mit {_betrag_de(b)} {waehrung} {art}".rstrip()
+                     for (d, art), b in sorted(je.items())]
+    if nummern:
+        teile = [f"# {nr}" for nr in nummern] + teile_zahlung
+        return "Rechnung per Vorauszahlung beglichen " + " sowie ".join(teile)
+    return "Rechnung bereits beglichen " + " sowie ".join(teile_zahlung)
 
 
 def aufbereiten(rechnung: dict) -> dict:
