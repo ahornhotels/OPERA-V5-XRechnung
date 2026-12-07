@@ -517,9 +517,29 @@ for _fall, _args in (("offener Betrag", (_z1, 1150.5, 20)),
     pruefe(_zt(*_args) == "", f"BT-20 kein Text: {_fall}")
 pruefe(_zt(_z1, 1150.5, typ="381") == "", "BT-20 kein Text bei Gutschrift")
 pruefe("tc.tc_group = 'PAY' AND tc.trx_code NOT IN ('8990'" in opera.zahlung_filter({"auswahl": {}})
-       and opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005", "9280"]}}) == "tc.trx_code IN ('9005', '9280')"
+       and opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005", "9280"]}}).startswith("tc.trx_code IN ('9005', '9280') AND ft.ar_number IS NULL")
        and "tc_group = 'PAY'" in opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005", "x' OR 1=1"]}}),
        "Zahlungsfilter: Vorgabe, gewaehlte Liste (auch Loyalty), unzulaessige Werte -> Vorgabe")
+_f156 = opera.zahlung_filter({"auswahl": {}})
+pruefe("ft.ar_number IS NULL" in _f156 and "ft.ar_led_debit IS NULL" in _f156
+       and "ft.trx_no_header IS NULL" in _f156
+       and ".application_parameter_values_e pv" in _f156 and "@SCHEMA@" not in _f156
+       and all(f"'{n}'" in _f156 for n in opera.PARAMETER_KEINE_ZAHLUNG),
+       "Vorgabe ohne Einrichtung: City Ledger und Uebertrag auch an OPERA-Parametern und Spalten erkannt")
+pruefe("application_parameter_values_e" not in opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005"]}})
+       and "ft.trx_no_header IS NULL" in opera.zahlung_filter({"auswahl": {"zahlungscodes": ["9005"]}})
+       and "ar_number" not in opera.zahlung_filter({"auswahl": {}}, parameter=False, spalten=False),
+       "eigene Auswahl: Spaltenschutz bleibt, Parameter nur in der Vorgabe")
+pruefe("application_parameter_values_e" not in opera.zahlung_filter({"auswahl": {}}, parameter=False)
+       and "ft.ar_number IS NULL" in opera.zahlung_filter({"auswahl": {}}, parameter=False),
+       "Zahlungsfilter ohne Parametertabelle")
+pruefe(all(f"'{n}'" in (BASE / "sql" / "opera" / "zahlungscodes_parameter.sql").read_text(encoding="utf-8")
+           for n in opera.PARAMETER_KEINE_ZAHLUNG),
+       "dieselbe Parameterliste in zahlungscodes_parameter.sql")
+pruefe(opera.zahlungscodes_bekannt({"auswahl": {"zahlungscodes_bekannt": ["9005", "lr1"]}}) == ["9005", "LR1"]
+       and opera.zahlungscodes_bekannt({"auswahl": {"zahlungscodes_bekannt": ["1' OR '1"]}}) == []
+       and opera.zahlungscodes_bekannt({"auswahl": {}}) == [],
+       "bekannte Zahlungscodes: geprueft, leer heisst nicht eingerichtet")
 pruefe(opera.zahlart_namen({"auswahl": {"zahlart_namen": {"9280": " Bonus  punkte ", "9005": ""}}}) == {"9280": "Bonus punkte"},
        "eigene Namen je Zahlungscode")
 pruefe(_zt([{"datum": "2026-12-03", "zahlart": "SumUp - Bonuspunkte", "zahlart_fest": True, "betrag": 25}], 25)
@@ -840,6 +860,8 @@ try:
         return _abfrage113(sql, parameter)
     opera.db.abfrage = _abfrage113b
     _r113 = opera.rechnung(json.loads(json.dumps(cfg)), 1400003)
+    pruefe(not opera._ZAHLUNG_OHNE["parameter"],
+           "fehlt eine ANDERE Tabelle, bleiben die OPERA-Parameter an")
     pruefe(_r113["header"]["prepaidamount"] == 100.0 and not _r113["header"].get("prepaid_abweichung"),
            "BT-113: Zahlungen nicht lesbar -> wie bisher Bar + Karte")
     # Unplausibel: Zahlungen + City Ledger mehr als der Rechnungsbetrag
@@ -858,6 +880,68 @@ try:
            and xml_build.zahlungstext(_r113, {"prepaidamount": 0, "payableamount": 0}) == "",
            f"BT-113: City Ledger als Zahlung gezaehlt -> unplausibel, Bar/Karte, kein Text "
            f"({_r113['header'].get('prepaidamount')}, {_r113['header'].get('prepaid_abweichung')})")
+    # 1.5.6: Die Abfrage liefert alle Zahlzeilen mit ZAEHLT; nur ZAEHLT = 1
+    # ist bereits gezahlt. Codes, die beim Speichern der Seite nicht zu sehen
+    # waren, werden gemeldet.
+    opera._ZAHLUNG_OHNE.update(parameter=False, spalten=False)
+    _sql156 = []
+    def _abfrage156(sql, parameter=None):
+        if "guest_account_credit" in sql.lower() and "invoice_payments" in sql.splitlines()[0]:
+            _sql156.append(sql)
+            if "application_parameter_values_e" in sql.lower():
+                raise RuntimeError("ORA-00942: table or view does not exist")
+            return [{"datum": "2026-12-03", "code": "9005", "zahlart": "Visa", "zaehlt": 1, "betrag": 100.0},
+                    {"datum": "2026-12-03", "code": "9002", "zahlart": "City Ledger", "zaehlt": 0, "betrag": 50.0},
+                    {"datum": "2026-12-03", "code": "9777", "zahlart": "Neu", "zaehlt": 0, "betrag": 20.0}]
+        return _abfrage113(sql, parameter)
+    opera.db.abfrage = _abfrage156
+    _c156 = json.loads(json.dumps(cfg))
+    _c156.setdefault("auswahl", {}).update(zahlungscodes=[], zahlungscodes_bekannt=["9005", "9002"])
+    _r156 = opera.rechnung(_c156, 1400003)
+    pruefe(_r156["header"]["prepaidamount"] == 100.0 and [z["code"] for z in _r156["zahlungen"]] == ["9005"],
+           f"BT-113 zaehlt nur Zeilen mit ZAEHLT = 1 ({_r156['header'].get('prepaidamount')})")
+    pruefe(_r156["header"].get("zahlungscodes_unbekannt") == ["9777"],
+           f"ein Code, der beim Einrichten nicht zu sehen war, wird gemeldet ({_r156['header'].get('zahlungscodes_unbekannt')})")
+    pruefe(len(_sql156) == 2 and "application_parameter_values_e" in _sql156[0].lower()
+           and "application_parameter_values_e" not in _sql156[1].lower(),
+           "ohne lesbare OPERA-Parameter geht es ohne sie weiter")
+    _sql156.clear()
+    opera.rechnung(_c156, 1400003)
+    pruefe(len(_sql156) == 1 and "application_parameter_values_e" not in _sql156[0].lower(),
+           "die fehlende Parametertabelle wird gemerkt, kein zweiter Versuch je Rechnung")
+    opera._ZAHLUNG_OHNE.update(parameter=False, spalten=False)
+    def _abfrage156b(sql, parameter=None):
+        if "invoice_payments" in sql.splitlines()[0]:
+            _sql156.append(sql)
+            raise RuntimeError("DPY-4011: the database or network closed the connection")
+        return _abfrage113(sql, parameter)
+    opera.db.abfrage = _abfrage156b
+    _sql156.clear()
+    _r156b = opera.rechnung(_c156, 1400003)
+    pruefe(len(_sql156) == 1 and _r156b["zahlungen"] is None and not opera._ZAHLUNG_OHNE["parameter"],
+           "ein Netzfehler fuehrt NICHT zu einem Versuch ohne Pruefungen")
+    def _abfrage156c(sql, parameter=None):
+        if "invoice_payments" in sql.splitlines()[0]:
+            _sql156.append(sql)
+            if "trx_no_header" in sql.lower():
+                raise RuntimeError("ORA-00904: \"FT\".\"TRX_NO_HEADER\": invalid identifier")
+            return [{"datum": "2026-12-03", "code": "9005", "zahlart": "Visa", "zaehlt": 1, "betrag": 100.0}]
+        return _abfrage113(sql, parameter)
+    opera.db.abfrage = _abfrage156c
+    _sql156.clear()
+    _r156c = opera.rechnung(_c156, 1400003)
+    pruefe(len(_sql156) == 2 and _r156c["header"]["prepaidamount"] == 100.0,
+           "fehlt eine Spalte, geht es mit der Nummernliste weiter")
+    opera._ZAHLUNG_OHNE.update(parameter=False, spalten=False)
+    opera.db.abfrage = _abfrage156
+    _c156["auswahl"]["zahlungscodes_bekannt"] = []
+    _r156 = opera.rechnung(_c156, 1400003)
+    pruefe(not _r156["header"].get("zahlungscodes_unbekannt"),
+           "nie eingerichtet: keine Meldung unbekannter Codes")
+    pruefe(ablauf.zahlungen_grund({"zahlungscodes_unbekannt": ["9777"]}).startswith("Zahlungscode 9777")
+           and "Rechnungsbetrag" in ablauf.zahlungen_grund({"zahlungen_unplausibel": True})
+           and ablauf.zahlungen_grund({}) == "",
+           "Grund zum Anhalten: unbekannter Code oder unplausible Zahlungen")
     _r = _rechnung_mit_udf("X" * 120)
     _h = _r.get("header") or _r.get("kopf") or _r
     pruefe(len(_h.get("buyerreference") or "") <= 80 and _h.get("buyerreference_gekuerzt") == 120,
@@ -2568,12 +2652,19 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         opera.zahlungscodes_ermitteln = lambda cfg, tage=90: [
             {"trx_code": "9005", "bezeichnung": "SumUp - Visa", "gruppe": "PAY", "untergruppe": "CCARD", "buchungen": 10},
             {"trx_code": "9002", "bezeichnung": "City Ledger", "gruppe": "PAY", "untergruppe": "DB", "buchungen": 5},
+            {"trx_code": "9050", "bezeichnung": "Direct Bill", "gruppe": "PAY", "untergruppe": "DB", "buchungen": 2,
+             "parameter": "AR_SETTLE_CODE"},
             {"trx_code": "9280", "bezeichnung": "Loyalty Reward", "gruppe": "LRPAY", "untergruppe": None, "buchungen": 1}]
         try:
             _zt1 = klient.get("/einrichtung/zahlungsarten?pruefen=1").text
             pruefe('value="9005"\n          checked' in _zt1 or ('value="9005"' in _zt1 and _zt1.count("checked") == 1),
                    "Vorgabe: nur die echte Zahlung angekreuzt, nicht City Ledger und Loyalty")
             pruefe('placeholder="Visa"' in _zt1, "Namensvorschlag ohne Kassenvorsatz")
+            pruefe("AR_SETTLE_CODE" in _zt1 and 'name="alle" value="9050"' in _zt1,
+                   "die Seite zeigt den OPERA-Parameter und merkt sich alle Codes")
+            _c0 = config.laden(); _c0["auswahl"]["zahlungscodes_bekannt"] = []; config.speichern(_c0)
+            pruefe("noch nicht eingerichtet" in klient.get("/?tage=").text,
+                   "Hinweis auf der Uebersicht, solange die Zahlungsarten nicht eingerichtet sind")
             klient.post("/einrichtung/zahlungsarten", data={"code": ["9005"], "aktion": "speichern"},
                         follow_redirects=False)
             pruefe(config.laden()["auswahl"].get("zahlungscodes") in ([], None, _vor_za.get("zahlungscodes", [])),
@@ -2583,6 +2674,15 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                         follow_redirects=False)
             pruefe(config.laden()["auswahl"].get("zahlungscodes") == ["9005", "LRPAY9280X"],
                    "von Hand eingetippte Codes in Grossbuchstaben")
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005", "9280"], "name_9280": "Bonuspunkte",
+                                                           "geladen": "1", "aktion": "speichern"}, follow_redirects=False)
+            _a = config.laden()["auswahl"]
+            klient.post("/einrichtung/zahlungsarten", data={"code": ["9005"], "alle": ["9005", "9002", "9050"],
+                                                           "geladen": "1", "aktion": "speichern"}, follow_redirects=False)
+            pruefe(config.laden()["auswahl"].get("zahlungscodes_bekannt") == ["9005", "9002", "9050"]
+                   and "noch nicht eingerichtet" not in klient.get("/?tage=").text,
+                   f"Speichern merkt alle gezeigten Codes, der Hinweis verschwindet "
+                   f"({config.laden()['auswahl'].get('zahlungscodes_bekannt')})")
             klient.post("/einrichtung/zahlungsarten", data={"code": ["9005", "9280"], "name_9280": "Bonuspunkte",
                                                            "geladen": "1", "aktion": "speichern"}, follow_redirects=False)
             _a = config.laden()["auswahl"]
@@ -2599,6 +2699,7 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
             _c = config.laden()
             _c["auswahl"]["zahlungscodes"] = _vor_za.get("zahlungscodes", [])
             _c["auswahl"]["zahlart_namen"] = _vor_za.get("zahlart_namen", {})
+            _c["auswahl"]["zahlungscodes_bekannt"] = _vor_za.get("zahlungscodes_bekannt", [])
             config.speichern(_c)
         from app.main import reiter_reihe as _rr
         pruefe("mindestbetrag" not in _rr({"auswahl": {"mindestbetrag_brutto": 0}}, {}),
@@ -6163,6 +6264,31 @@ finally:
     ablauf.rechnungsdaten, _mailer.senden = _echt_rd4, _echt_send4
     with store.verbindung() as con:
         con.execute("DELETE FROM rechnungen WHERE bill_no = 960021")
+
+# 1.5.6: Ein noch nicht eingeordneter Zahlungscode haelt die Automatik an.
+_echt_rd5, _echt_send5 = ablauf.rechnungsdaten, _mailer.senden
+_geschickt5 = []
+def _rd5(cfg, bill_no):
+    _d = json.loads(json.dumps(rechnung))
+    _d["header"]["zahlungscodes_unbekannt"] = ["9777"]
+    return _d
+ablauf.rechnungsdaten = _rd5
+_mailer.senden = lambda cfg, **k: _geschickt5.append(k["bill_no"]) or "<id@test>"
+store.rechnung_anlegen({"bill_no": 960022, "resort": "IHRHAUS", "kunde": "Beispiel GmbH",
+                        "total_gross": 119.0}, 0)
+store.setzen(960022, status="bereit", empfaenger="rechnung@firma.example")
+try:
+    _ncfg["property"]["gastzuordnung_bestaetigt"] = True
+    pruefe(ablauf.versenden(_ncfg, 960022, benutzer="automatik") == "pruefung" and not _geschickt5
+           and "9777" in (store.rechnung(960022)["fehler"] or ""),
+           "1.5.6: unbekannter Zahlungscode -> Automatik legt die Rechnung in die Pruefung")
+    store.setzen(960022, status="bereit", fehler=None, freigabe_am=store.jetzt())
+    pruefe(ablauf.versenden(_ncfg, 960022, benutzer="automatik") != "pruefung" and _geschickt5 == [960022],
+           "1.5.6: nach Freigabe geht sie trotzdem")
+finally:
+    ablauf.rechnungsdaten, _mailer.senden = _echt_rd5, _echt_send5
+    with store.verbindung() as con:
+        con.execute("DELETE FROM rechnungen WHERE bill_no = 960022")
 
 # N6: Eine unbrauchbare Adresse ist etwas anderes als gar keine.
 _echt_e13 = opera.empfaenger
