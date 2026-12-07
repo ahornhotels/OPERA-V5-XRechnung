@@ -458,6 +458,12 @@
   <p class="hinweis">Zahlbetrag 0,00 — die Rechnung ist durch die Anzahlung
      vollständig gedeckt. Sie ist trotzdem geschuldet und wird versendet.</p>
   {% endif %}
+  {% if daten.header and daten.header.prepaid_abweichung %}
+  <p class="klein pruefung">{{ daten.header.prepaid_abweichung }}</p>
+  {% endif %}
+  {% if aufbereitet.zahlungstext %}
+  <p class="klein"><strong>Zahlungstext (BT-20):</strong> {{ aufbereitet.zahlungstext }}</p>
+  {% endif %}
   {% endif %}
   {% endif %}
 </section>

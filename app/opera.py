@@ -220,6 +220,89 @@ def gueltiger_status(cfg: dict | None, status) -> bool:
     return s in ("OK", anzahlung_status(cfg).upper())
 
 
+# Zahlungscodes, die KEINE Zahlung sind (BT-20): City Ledger, Uebertrag der
+# Anzahlung, Korrekturen. Gemessen in einem Haus (04.12.2026); ein anderes Haus
+# kann andere Codes haben, daher einstellbar. Nur Buchstaben und Ziffern —
+# die Codes gehen als Text in die Abfrage.
+KEINE_ZAHLUNG_VORGABE = ("8990", "8997", "8998", "9002", "9104", "9105", "9557", "9990")
+
+
+def keine_zahlung_codes(cfg: dict | None = None) -> list[str]:
+    roh = ((cfg or config.laden()).get("auswahl") or {}).get("keine_zahlung_codes")
+    # Leer heisst Vorgabe — auch eine leere LISTE: Die Vorlage traegt [], und
+    # das Ergaenzen neuer Schluessel schreibt sie in jede Installation. Ohne
+    # das zaehlten City Ledger und Anzahlungsuebertrag als bezahlt.
+    if not roh:
+        return list(KEINE_ZAHLUNG_VORGABE)
+    if isinstance(roh, str):
+        roh = roh.replace(";", ",").split(",")
+    codes = [str(c).strip() for c in roh if str(c).strip()]
+    gut = [c for c in codes if re.fullmatch(r"[0-9A-Za-z_]{1,20}", c)]
+    if len(gut) != len(codes):
+        log.error("auswahl.keine_zahlung_codes enthaelt unzulaessige Werte %s — "
+                  "es gilt die Vorgabe", codes)
+        return list(KEINE_ZAHLUNG_VORGABE)
+    return gut or list(KEINE_ZAHLUNG_VORGABE)
+
+
+def _codes(roh) -> list[str] | None:
+    """Eine Codeliste aus der Konfiguration, geprueft. None bei unzulaessigen
+    Werten — die Codes gehen als Text in die Abfrage."""
+    if isinstance(roh, str):
+        roh = re.split(r"[\s,;]+", roh)
+    codes = [str(c).strip() for c in (roh or []) if str(c).strip()]
+    if any(not re.fullmatch(r"[0-9A-Za-z_]{1,20}", c) for c in codes):
+        return None
+    return list(dict.fromkeys(codes))
+
+
+def zahlung_filter(cfg: dict | None = None) -> str:
+    """Die Bedingung fuer echte Zahlungen in invoice_payments.sql.
+
+    Ist auf der Seite "Zahlungsarten" eine Liste gewaehlt
+    (auswahl.zahlungscodes), gilt genau sie — auch Codes ausserhalb der Gruppe
+    PAY, etwa Loyalty-Punkte. Sonst die Vorgabe: Gruppe PAY ohne
+    auswahl.keine_zahlung_codes."""
+    roh = ((cfg or config.laden()).get("auswahl") or {}).get("zahlungscodes")
+    liste = _codes(roh)
+    if liste is None:
+        log.error("auswahl.zahlungscodes enthaelt unzulaessige Werte %s — es gilt die Vorgabe", roh)
+    elif liste:
+        return "tc.trx_code IN (" + ", ".join(f"'{c}'" for c in liste) + ")"
+    keine = ", ".join(f"'{c}'" for c in keine_zahlung_codes(cfg))
+    return f"tc.tc_group = 'PAY' AND tc.trx_code NOT IN ({keine})"
+
+
+def zahlart_namen(cfg: dict | None = None) -> dict[str, str]:
+    """Eigene Namen je Zahlungscode fuer den Zahlungstext (auswahl.zahlart_namen)."""
+    roh = ((cfg or config.laden()).get("auswahl") or {}).get("zahlart_namen") or {}
+    if not isinstance(roh, dict):
+        return {}
+    return {str(k).strip(): " ".join(str(v).split()) for k, v in roh.items()
+            if str(k).strip() and str(v or "").strip()}
+
+
+def zahlungscodes_ermitteln(cfg: dict, tage: int = 90) -> list[dict]:
+    """Welche Zahlungscodes stehen im eigenen Haus auf Rechnungen? Fuer die
+    Einrichtungsseite, auf Knopfdruck."""
+    benutzt = [dict(z) for z in db.abfrage(_sql("zahlungscodes.sql", cfg), {
+        "resort": cfg["property"]["resort"], "tage": int(tage),
+        "anzahlung_status": anzahlung_status(cfg)})]
+    # Dazu alle Zahlungscodes aus dem Stamm, auch ohne Buchung im Zeitraum.
+    gesehen = {str(z.get("trx_code") or "").strip() for z in benutzt}
+    try:
+        stamm = db.abfrage(_sql("zahlungscodes_stamm.sql", cfg), {"resort": cfg["property"]["resort"]})
+    except Exception:
+        log.exception("Zahlungscodes aus TRX$_CODES nicht lesbar — nur die benutzten")
+        stamm = []
+    for z in stamm:
+        code = str(z.get("trx_code") or "").strip()
+        if code and code not in gesehen:
+            benutzt.append(dict(z, trx_code=code, buchungen=0))
+            gesehen.add(code)
+    return benutzt
+
+
 def anzahlung_status(cfg: dict | None = None) -> str:
     roh = str(((cfg or config.laden()).get("auswahl") or {})
               .get("anzahlung_status") or "").strip().upper()
@@ -339,6 +422,8 @@ def abfragen_pruefen(cfg: dict) -> list[str]:
             if not spalten:
                 continue
             sql = sql.replace("@SPALTE@", spalten[0])
+        if "@ZAHLUNG_FILTER@" in sql:
+            sql = sql.replace("@ZAHLUNG_FILTER@", zahlung_filter(cfg))
         if name == "invoice_list.sql":
             sql = _mit_anzahlungscodes(_mit_firmenprofilen(
                 _mit_udf(sql, p.get("udf_erechnung", "")), cfg), cfg)
@@ -841,7 +926,12 @@ def positionen_buendeln(zeilen: list[dict], art: str) -> list[dict]:
     aus: list[dict] = []
     for schluessel, teil in gruppen.items():
         # Die Spanne der tatsaechlich berechneten Tage dieser Buchungen.
-        tage = sorted(str(z["leistungsdatum"]) for z in teil if z.get("leistungsdatum"))
+        # Ein Storno nach der Abreise (negativ) dehnt den Zeitraum nicht —
+        # auch nicht, wenn er mit den Buchungen desselben Artikels gebuendelt
+        # wird. Nur wenn die Gruppe ganz aus Gutschriften besteht, zaehlt er.
+        tage = sorted(str(z["leistungsdatum"]) for z in teil
+                      if z.get("leistungsdatum") and _dezimal(z.get("lineextensionamountnet")) >= 0) \
+            or sorted(str(z["leistungsdatum"]) for z in teil if z.get("leistungsdatum"))
         menge = sum((_dezimal(z.get("invoicedquantity")) for z in teil), Decimal(0))
         netto = sum((_dezimal(z.get("lineextensionamountnet")) for z in teil), Decimal(0))
         brutto = sum((_dezimal(z.get("lineextensionamount")) for z in teil), Decimal(0))
@@ -903,39 +993,51 @@ def positionen_buendeln(zeilen: list[dict], art: str) -> list[dict]:
     return aus
 
 
-def rechnungszeitraum_erweitern(kopf: dict, zeilen: list[dict]) -> None:
-    """BT-73/74 so weit fassen, dass jeder Positionszeitraum hineinpasst.
+def rechnungszeitraum(kopf: dict, zeilen: list[dict]) -> None:
+    """BT-73/74: erster bis letzter Buchungstag der LEISTUNGEN auf der
+    Rechnung, nicht Anreise bis Abreise (Vorgabe des Hauses, 04.12.2026, wie
+    in Suite8-Slim 2.4.21). Zahlungen stehen nicht in den Positionen und
+    zaehlen damit ohnehin nicht; Auslagen (Paid-Out) sind Positionen und
+    zaehlen mit.
 
-    PEPPOL-EN16931-R110/R111 (im XRechnung-Regelwerk 3.0.2, fatal): Beginn und
-    Ende jeder Position muessen im Rechnungszeitraum liegen. Der Kopf traegt
-    den Aufenthalt EINER Reservierung — bei einer Gruppe mit verschiedenen
-    Anreisetagen wurde die Rechnung damit abgewiesen. Fuer eine Sammelrechnung
-    ist der Leistungszeitraum ohnehin die Spanne aller Aufenthalte.
+    - Negative Positionen (Storno nach der Abreise, Rabatt) werden zu
+      Abschlaegen ohne eigenen Zeitraum und dehnen den Zeitraum nicht. Nur
+      wenn ALLES negativ ist (reine Gutschrift), zaehlen sie.
+    - Ohne jeden Buchungstag bleibt der Aufenthalt stehen.
+    - PEPPOL-EN16931-R110/R111 (fatal): Jeder Positionszeitraum (BT-134/135)
+      muss im Rechnungszeitraum liegen. Wo eine Position mangels Buchungstag
+      den Aufenthalt traegt, wird der Kopf deshalb darauf erweitert.
 
     Die Gastzeile in BT-22 bleibt davon unberuehrt; sie ist vorher gebaut und
-    nennt den Aufenthalt des Gastes am Kopf."""
-    # Ein Pseudozimmer (PM-Konto) laeuft oft ueber Monate, bis zu einem Jahr;
-    # seine Reservierung sagt nichts ueber den Leistungszeitraum. Im
-    # gemessenen Haus lag er bei 37 % der PM-Belege sogar ausserhalb davon.
-    # Dort zaehlen nur die berechneten Tage. Die stehen in leistung_von/bis
-    # bei JEDER Positionsart; zeitraum_beginn/ende gibt es nur bei Art C.
-    if str(kopf.get("pseudozimmer") or "").strip().upper() == "Y":
-        von = [str(z.get("zeitraum_beginn") or z.get("leistung_von"))
-               for z in zeilen if z.get("zeitraum_beginn") or z.get("leistung_von")]
-        bis = [str(z.get("zeitraum_ende") or z.get("leistung_bis"))
-               for z in zeilen if z.get("zeitraum_ende") or z.get("leistung_bis")]
-        if von and bis and min(von) <= max(bis):
-            kopf["startdate"], kopf["enddate"] = min(von), max(bis)
-        return
-    beginne = [str(z["zeitraum_beginn"]) for z in zeilen if z.get("zeitraum_beginn")]
-    enden = [str(z["zeitraum_ende"]) for z in zeilen if z.get("zeitraum_ende")]
-    if not beginne or not enden:
-        return
-    if kopf.get("startdate"):
-        beginne.append(str(kopf["startdate"]))
-    if kopf.get("enddate"):
-        enden.append(str(kopf["enddate"]))
-    kopf["startdate"], kopf["enddate"] = min(beginne), max(enden)
+    nennt den Aufenthalt des Gastes am Kopf. Vorher (bis 1.5.4) wurde der
+    Aufenthalt nur erweitert, ausser bei einem Pseudozimmer (PM-Konto) — dort
+    galt diese Regel schon."""
+    # Dieselbe Regel wie xml_build._normalisieren: gerundetes Netto, leer = 0.
+    # Was dort Position bleibt, muss hier mitzaehlen (R110/R111).
+    def bleibt_position(z) -> bool:
+        return _dezimal(z.get("lineextensionamountnet") or 0).quantize(Decimal("0.01")) >= 0
+    positiv = [z for z in zeilen if bleibt_position(z)]
+    basis = positiv if positiv else list(zeilen)
+    # Art A buendelt nicht und traegt nur das Buchungsdatum.
+    von = [str(z.get("leistung_von") or z.get("zeitraum_beginn") or z.get("leistungsdatum"))
+           for z in basis if z.get("leistung_von") or z.get("zeitraum_beginn") or z.get("leistungsdatum")]
+    bis = [str(z.get("leistung_bis") or z.get("zeitraum_ende") or z.get("leistungsdatum"))
+           for z in basis if z.get("leistung_bis") or z.get("zeitraum_ende") or z.get("leistungsdatum")]
+    if von and bis and min(von) <= max(bis):
+        beginn, ende = min(von), max(bis)
+    else:
+        beginn = str(kopf["startdate"]) if kopf.get("startdate") else None
+        ende = str(kopf["enddate"]) if kopf.get("enddate") else None
+    for z in basis:
+        if z.get("zeitraum_beginn") and z.get("zeitraum_ende"):
+            beginn = min(filter(None, (beginn, str(z["zeitraum_beginn"]))))
+            ende = max(filter(None, (ende, str(z["zeitraum_ende"]))))
+    if beginn and ende:
+        kopf["startdate"], kopf["enddate"] = beginn, ende
+
+
+# Frueherer Name, falls ihn noch jemand ruft.
+rechnungszeitraum_erweitern = rechnungszeitraum
 
 
 def gastzeile(kopf: dict, p: dict) -> dict:
@@ -1379,7 +1481,7 @@ def alternativname_kopf(kopf: dict) -> dict:
         # Nur wenn ersetzt wurde: Sonst steht im Namen weiter COMPANY (etwa
         # "Mueller GmbH Werk Nord"), und NAME2/NAME3 wuerden nicht mehr
         # angehaengt, weil "Müller GmbH" darin nicht vorkommt.
-        if ersetzt:
+        if ersetzt or _vergleich(xfirma) == _vergleich(kopf.get("customername")):
             kopf["kunde_company"] = xfirma
         return kopf
     last, first = _nur_text(kopf.get("kunde_last")), _nur_text(kopf.get("kunde_first"))
@@ -1614,6 +1716,19 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     anzahlungen = db.abfrage(_sql("invoice_deposits.sql", cfg),
                              {"bill_no": bill_no, "resort": p["resort"], "folio_no": folio_no,
                               "anzahlung_status": anzahlung_status(cfg)})
+    # Die einzelnen Zahlungen fuer den Zahlungstext (BT-20). Nicht lesbar ->
+    # None: Dann gibt es keinen Text, die Rechnung selbst entsteht trotzdem.
+    try:
+        zahlungen = db.abfrage(_sql("invoice_payments.sql", cfg).replace(
+            "@ZAHLUNG_FILTER@", zahlung_filter(cfg)), je_beleg)
+        namen = zahlart_namen(cfg)
+        for z in zahlungen or []:
+            eigen = namen.get(str(z.get("code") or "").strip())
+            if eigen:
+                z["zahlart"], z["zahlart_fest"] = eigen, True
+    except Exception:
+        log.exception("Zahlungen zu Beleg %s nicht lesbar — kein Zahlungstext", bill_no)
+        zahlungen = None
 
     # --- Konfigurationswerte ergaenzen, die OPERA nicht fuehrt ---------------
     # USt-IdNr., IBAN und BIC ohne Leerzeichen: Von Hand eingetragen stehen sie
@@ -1662,8 +1777,8 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
                 if re.match(r"^\d{2,12}-", wert):
                     kopf["leitweg_verdacht"] = (
                         f"„{wert}“ sieht aus wie eine Leitweg-ID, passt aber nicht zu "
-                        f"ihrem Aufbau ({leitweg_pruefen(wert)[1]}). Für eine Behörde "
-                        "bitte am Feld der Firmenkartei prüfen.")
+                        "ihrem Aufbau (Grobadressierung-[Feinadressierung-]Prüfziffer). "
+                        "Für eine Behörde bitte am Feld der Firmenkartei prüfen.")
 
     kaeuferreferenz(kopf, p, bill_no)
     # BT-83: Verwendungszweck fuer die Ueberweisung. Rechnungsnummer immer,
@@ -1782,6 +1897,36 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     totals["invoicetaxtotal"] = round(totals["invoicegross"] - totals["invoicenet"], 2)
     totals["spay_cl"] = _zahl(summen.get("spay_cl"))
 
+    # BT-113 seit 1.5.5 aus den Zahlungsbuchungen (invoice_payments.sql), nicht
+    # mehr aus CASHPAY + CCPAY: Dort fehlen Ueberweisung, PayPal, Paylink und
+    # teils Girocard — 45 von 3.594 Firmenrechnungen in 3 Monaten forderten
+    # damit einen bereits bezahlten Betrag ein zweites Mal (Messung am Livesystem, 04.12.2026).
+    # CASHPAY + CCPAY bleibt als Gegenprobe stehen; die Detailseite zeigt eine
+    # Abweichung. Nicht lesbare Zahlungen oder eine Gutschrift: wie bisher.
+    kopf["prepaidamount_opera"] = round(_zahl(kopf.get("prepaidamount")), 2)
+    if zahlungen is not None and kopf.get("invoicetypecode") != "381":
+        aus_buchungen = round(sum(_zahl(z.get("betrag")) for z in zahlungen), 2)
+        # Unabhaengige Grenze: Zahlungen plus City Ledger koennen nicht mehr
+        # sein als der Rest nach Anzahlung. Ist es mehr, ist die Codeauswahl
+        # falsch (City Ledger oder Anzahlungsuebertrag als Zahlung gezaehlt)
+        # — dann gilt Bar/Karte, und es gibt keinen Zahlungstext.
+        rest = round(totals["invoicegross"] - anz_brutto, 2)
+        cl = round(_zahl(kopf.get("city_ledger_betrag")), 2)
+        if aus_buchungen + cl > rest + 0.05:
+            kopf["zahlungen_unplausibel"] = True
+            kopf["prepaid_abweichung"] = (
+                f"Zahlungsbuchungen {aus_buchungen:.2f} plus City Ledger {cl:.2f} sind mehr als "
+                f"der Rechnungsbetrag {rest:.2f} — vermutlich zählt ein Code als Zahlung, der "
+                "keine ist (Konfiguration → Zahlungsarten). Es gilt Bar/Karte aus dem Kopf "
+                f"({kopf['prepaidamount_opera']:.2f}), kein Zahlungstext.")
+        else:
+            if abs(aus_buchungen - kopf["prepaidamount_opera"]) > 0.005:
+                kopf["prepaid_abweichung"] = (
+                    f"Bereits gezahlt laut Zahlungsbuchungen {aus_buchungen:.2f}, laut "
+                    f"Bar/Karte im Rechnungskopf {kopf['prepaidamount_opera']:.2f} — es gilt "
+                    "die Summe der Buchungen (Überweisung, PayPal, Paylink fehlen im Kopf).")
+            kopf["prepaidamount"] = aus_buchungen
+            kopf["prepaid_quelle"] = "Zahlungsbuchungen"
     # Erst jetzt, wenn der Gesamtbetrag feststeht: Zahlbetrag daraus ableiten.
     kopf["prepaidamount"] = round(_zahl(kopf.get("prepaidamount")) + anz_brutto, 2)
     # Ein Anzahlungsbeleg ist bei Ausstellung bezahlt: am bisherigen Haus
@@ -1800,6 +1945,8 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
         "tax_kopf": steuer_kopf,
         "totals": totals,
         "deposits": anzahlungen,
+        # Einzelne Zahlungen (Datum, Zahlart, Betrag) fuer BT-20.
+        "zahlungen": zahlungen,
         # Abzug der verrechneten Anzahlungen je Steuersatz (xml_build macht
         # daraus Abschlaege auf Dokumentebene).
         "anzahlung_abzuege": abzuege,

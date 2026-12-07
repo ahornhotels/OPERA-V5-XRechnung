@@ -69,6 +69,7 @@
   </cac:PaymentMeans>
 
 
+
   <cac:TaxTotal>
     <cbc:TaxAmount currencyID="EUR">238.13</cbc:TaxAmount>
     <cac:TaxSubtotal>

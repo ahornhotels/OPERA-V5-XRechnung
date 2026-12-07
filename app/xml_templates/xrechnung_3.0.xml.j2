@@ -155,6 +155,15 @@
     {% endif %}
   </cac:PaymentMeans>
 
+  {# BT-20: Zahlungstext, nur bei vollstaendig beglichener Rechnung
+     (xml_build.zahlungstext). UBL-Reihenfolge: nach PaymentMeans, vor
+     AllowanceCharge. #}
+  {% if zahlungstext %}
+  <cac:PaymentTerms>
+    <cbc:Note>{{ zahlungstext }}</cbc:Note>
+  </cac:PaymentTerms>
+  {% endif %}
+
   {# Document-Level-Allowances (Pfand-Rueckgabe / Gutschrift / Storno-Verrechnung).
      Werden in xml_builder._split_negative_lines_to_allowances aus negativen
      Invoice-Lines gemappt, damit BR-27 (no negative line) und BR-S-01
