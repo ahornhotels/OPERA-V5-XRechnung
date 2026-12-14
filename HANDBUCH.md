@@ -557,6 +557,14 @@ lässt sich das unter Konfiguration → „Leitweg-ID und Käuferreferenz“ →
 „Alternate Name aus OPERA verwenden“, etwa wenn ein Haus das Feld für eine
 andere Schrift nutzt.
 
+**Name nur einmal: Handelsname (BT-45) abschalten.** Der Käufername steht in
+der XRechnung zweimal: als rechtlicher Name (BT-44, `RegistrationName`,
+Pflicht) und als Handelsname (BT-45, `PartyName`, optional). Bemängeln
+Empfänger den doppelten Namen, lässt sich BT-45 unter Konfiguration →
+„Leitweg-ID und Käuferreferenz“ → „Handelsnamen des Käufers (BT-45) in die
+XRechnung schreiben“ ausschalten. Der Name steht dann nur noch in BT-44; der
+Gast als Leistungsempfänger bleibt.
+
 **USt-IdNr. des Käufers (BT-48).** Ist am Profil des Zahlers das Feld für die
 Steuernummer (`TAX1_NO`) gefüllt, steht der Wert als USt-IdNr. in der
 XRechnung — aber nur, wenn er mit einer echten Länderkennung beginnt

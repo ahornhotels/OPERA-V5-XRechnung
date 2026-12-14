@@ -424,7 +424,19 @@ def _bericht_auswerten(baum) -> tuple[list[str], list[str]]:
     # angenommen — und ueber den Daemon kommt jeder Antwortkoerper hier an, der
     # mit einem '<' beginnt. Eine unvalidierte Rechnung waere als
     # "KoSIT ohne Befund" protokolliert und versendet worden.
-    urteil = baum.getroot().get("valid")
+    #
+    # Massgeblich ist die Annahmeempfehlung (rep:assessment), nicht das
+    # Merkmal 'valid'. KoSIT 1.6.3 mit dem Regelwerk vom 31.08.2026 schreibt
+    # valid="false", sobald auch nur eine WARNUNG auftritt — und setzt
+    # trotzdem rep:accept. Nach 'valid' allein galt so jede Rechnung mit
+    # einer blossen Warnung als abgelehnt, "ohne Grund". 'valid' bleibt nur
+    # der Rueckfall fuer Berichte ohne Bewertung.
+    if baum.xpath("//rep:assessment/rep:accept", namespaces=NS):
+        return [], warnungen
+    if baum.xpath("//rep:assessment/rep:reject", namespaces=NS):
+        urteil = "false"
+    else:
+        urteil = baum.getroot().get("valid")
     if urteil is None:
         return (["Der Prüfbericht nennt kein Ergebnis (Merkmal 'valid' fehlt). "
                  "Die Rechnung gilt damit als NICHT geprüft — kein Versand."],

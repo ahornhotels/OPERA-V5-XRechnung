@@ -114,6 +114,11 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       <code>XFIRST_NAME</code>), wenn gefüllt{{ tipp('property.alternativname') }}
       <span class="klein">— dort steht oft die Schreibweise mit Umlauten. Ausschalten, wenn
       Ihr Haus das Feld für eine andere Schrift nutzt (z. B. chinesisch, kyrillisch).</span></label>
+    <label class="schalter"><input type="checkbox" name="property.kaeufer_handelsname" value="1"
+      {{ 'checked' if cfg.property.kaeufer_handelsname is not defined or cfg.property.kaeufer_handelsname }}>
+      Handelsnamen des Käufers (BT-45, <code>PartyName</code>) in die XRechnung schreiben{{ tipp('property.kaeufer_handelsname') }}
+      <span class="klein">— optional, der Name steht ohnehin im rechtlichen Namen (BT-44,
+      <code>RegistrationName</code>). Ausschalten, wenn Empfänger den doppelten Namen bemängeln.</span></label>
     <label class="hervor">Feld der Firmenkartei mit Leitweg-ID oder Käuferreferenz
       {{ tipp('property.udf_leitweg') }}<input name="property.udf_leitweg" value="{{ cfg.property.udf_leitweg or '' }}"
              placeholder="z. B. UDFC05" title="UDFC01 bis UDFC40, oder leer lassen">

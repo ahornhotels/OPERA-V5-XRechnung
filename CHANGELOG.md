@@ -13,6 +13,26 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.5.7] – 2026-12-14
+
+**KoSIT: Warnungen sperren keine Rechnung mehr**
+- Ob eine Rechnung die Prüfung besteht, entscheidet jetzt die
+  Annahmeempfehlung im KoSIT-Bericht (annehmen/ablehnen), nicht mehr das
+  Merkmal `valid`. Der Validator 1.6.3 mit dem Regelwerk vom 31.08.2026 setzt
+  `valid="false"` schon bei einer bloßen Warnung, empfiehlt aber „annehmen“.
+  Solche Rechnungen wurden bisher gesperrt, mit der Meldung „lehnt ab, nennt
+  aber keinen Grund“. Warnungen werden weiter angezeigt.
+- Enthält ein Bericht keine Empfehlung, gilt wie bisher `valid`; fehlt auch
+  das, bleibt die Rechnung gesperrt.
+- Nichts einzustellen.
+
+**Neu: Handelsname des Käufers (BT-45) abschaltbar**
+- Unter „Konfiguration“ beim Käufernamen: „Handelsnamen des Käufers (BT-45,
+  `PartyName`) in die XRechnung schreiben“ (`property.kaeufer_handelsname`).
+  BT-45 ist optional, der Name steht ohnehin im Pflichtfeld BT-44
+  (`RegistrationName`). Ausgeschaltet steht der Name nur noch einmal in der
+  Rechnung. Vorgabe: an, wie bisher.
+
 ## [1.5.6] – 2026-12-07
 
 **Zahlungsarten: unabhängig von den Codenummern des Hauses**
