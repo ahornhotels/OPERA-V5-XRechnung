@@ -1141,7 +1141,8 @@ SCHALTER = (("datenbank", "thick_mode"), ("mail", "aktiv"),
             ("automatik", "city_ledger_versenden"),
             ("automatik", "empfaenger_automatisch"),
             ("validierung", "aktiv"), ("validierung", "pflicht"),
-            ("update", "aktiv"), ("bericht", "aktiv"), ("property", "alternativname"))
+            ("update", "aktiv"), ("bericht", "aktiv"), ("property", "alternativname"),
+            ("property", "kaeufer_handelsname"))
 
 
 @app.post("/konfiguration")

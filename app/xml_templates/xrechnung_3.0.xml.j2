@@ -89,7 +89,11 @@
         <cbc:ID>{{ header.debitorennummer }}</cbc:ID>
       </cac:PartyIdentification>
       {% endif %}
+      {# BT-45 ist optional; property.kaeufer_handelsname = false laesst es weg.
+         Der Name steht ohnehin in BT-44 (RegistrationName, Pflicht). #}
+      {% if header.kaeufer_handelsname is not defined or header.kaeufer_handelsname %}
       <cac:PartyName><cbc:Name>{{ header.customername }}</cbc:Name></cac:PartyName>
+      {% endif %}
       <cac:PostalAddress>
         <cbc:StreetName>{{ header.customerstreetname }}</cbc:StreetName>
         <cbc:CityName>{{ header.customercityname }}</cbc:CityName>
