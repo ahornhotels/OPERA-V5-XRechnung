@@ -59,6 +59,16 @@ def alternativname_an(cfg: dict | None = None) -> bool:
     return bool(p.get("alternativname", True))
 
 
+def kaeufer_handelsname_an(cfg: dict | None = None) -> bool:
+    """BT-45 (cac:PartyName des Kaeufers) schreiben? Optional — der Name
+    steht ohnehin im Pflichtfeld BT-44. Vorgabe ja."""
+    try:
+        p = (cfg or config.laden()).get("property") or {}
+    except Exception:
+        return True
+    return bool(p.get("kaeufer_handelsname", True))
+
+
 def _sql(name: str, cfg: dict | None = None) -> str:
     if name not in _cache:
         _cache[name] = (SQL_DIR / name).read_text(encoding="utf-8")
@@ -1810,6 +1820,7 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     if alternativname_an(cfg):
         alternativname_kopf(kopf)
     empfaengername(kopf)
+    kopf["kaeufer_handelsname"] = kaeufer_handelsname_an(cfg)
 
     je_beleg = {"bill_no": bill_no, "resort": p["resort"], "folio_no": folio_no}
     zeilen = db.abfrage(_sql("invoice_lines.sql", cfg), je_beleg)

@@ -474,6 +474,19 @@ pruefe("<cbc:CompanyID>DE123456789</cbc:CompanyID>" in _kunde
        and _kunde.index("PartyTaxScheme") < _kunde.index("PartyLegalEntity")
        and _kunde.index("PostalAddress") < _kunde.index("PartyTaxScheme"),
        "BT-48 steht beim Kaeufer zwischen Anschrift und PartyLegalEntity")
+# BT-45 (PartyName des Kaeufers) abschaltbar; BT-44 bleibt, der Gast auch.
+pruefe("<cac:PartyName>" in _kunde, "BT-45: ohne Einstellung steht der Handelsname beim Kaeufer")
+pruefe(opera.kaeufer_handelsname_an({"property": {}})
+       and not opera.kaeufer_handelsname_an({"property": {"kaeufer_handelsname": False}}),
+       "BT-45: Vorgabe an, abschaltbar ueber property.kaeufer_handelsname")
+_ohne45 = json.loads(json.dumps(rechnung))
+_ohne45["header"]["kaeufer_handelsname"] = False
+_ohne45["header"]["gastname"] = "Erika Gast"
+_t45 = xml_build.bauen(_ohne45).decode()
+_k45 = _t45[_t45.index("<cac:AccountingCustomerParty>"):_t45.index("</cac:AccountingCustomerParty>")]
+pruefe("PartyName" not in _k45 and "<cbc:RegistrationName>" in _k45
+       and "<cac:DeliveryParty>" in _t45 and "Erika Gast" in _t45,
+       "BT-45 aus: kein PartyName beim Kaeufer, RegistrationName und Gast bleiben")
 _echt_abf48 = opera.db.abfrage
 _sql48 = []
 opera.db.abfrage = lambda sql, parameter=None: (_sql48.append((sql, parameter)), [{"tax1_no": " DE 999 "}])[1]
@@ -1800,6 +1813,23 @@ try:
            "auch bei HTTP 406 kommt der Bericht durch, nicht der Rueckfall")
     _f, _w = validate._bericht_auswerten(_et.ElementTree(_et.fromstring(_roh)))
     pruefe(any("R010" in x for x in _f), f"abgelehnte Rechnung nennt ihren Grund ({_f})")
+    # Regelwerk 2026-08-31: valid="false" schon bei einer Warnung, die
+    # Annahmeempfehlung sagt aber "accept". Gilt die Empfehlung nicht, wird
+    # jede Rechnung mit Warnung abgelehnt — ohne genannten Grund.
+    _R = "http://www.xoev.de/de/validator/varl/1"
+    _f, _w = validate._bericht_auswerten(_et.ElementTree(_et.fromstring(f"""
+<rep:report xmlns:rep="{_R}" valid="false">
+  <rep:message level="warning" code="BR-DE-21">Hinweis</rep:message>
+  <rep:assessment><rep:accept><rep:explanation/></rep:accept></rep:assessment>
+</rep:report>""".strip().encode())))
+    pruefe(_f == [] and any("BR-DE-21" in x for x in _w),
+           f"valid=false mit rep:accept und nur Warnungen gilt als angenommen ({_f}, {_w})")
+    _f, _w = validate._bericht_auswerten(_et.ElementTree(_et.fromstring(f"""
+<rep:report xmlns:rep="{_R}" valid="true">
+  <rep:assessment><rep:reject><rep:explanation/></rep:reject></rep:assessment>
+</rep:report>""".strip().encode())))
+    pruefe(len(_f) == 1 and "keinen Grund" in _f[0],
+           f"rep:reject sperrt auch bei valid=true und nennt einen Sammelfehler ({_f})")
 finally:
     _server.shutdown()
     # server_close() nicht vergessen: Ohne das bleibt der lauschende Socket

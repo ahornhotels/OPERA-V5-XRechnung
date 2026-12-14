@@ -56,6 +56,8 @@
     "udf_leitweg": "",
     "_alternativname_hinweis": "Alternate Name des Profils (NAME_E.XCOMPANY_NAME, XLAST_NAME, XFIRST_NAME) statt des normalen Namens, wenn gefuellt — dort steht oft die Schreibweise mit Umlauten. false, wenn das Haus das Feld fuer eine andere Schrift nutzt.",
     "alternativname": true,
+    "_kaeufer_handelsname_hinweis": "BT-45 (cac:PartyName des Kaeufers) in die XRechnung schreiben. Optional; der Name steht ohnehin in BT-44 (RegistrationName, Pflicht). false laesst BT-45 weg, wenn Empfaenger den doppelten Namen bemaengeln.",
+    "kaeufer_handelsname": true,
     "_udf_mail_hinweis": "Benutzerdefinierte Felder mit der Versand-Mailadresse: udf_mail_profil an der Kartei des Rechnungsempfaengers, udf_mail_reservierung an der Reservierung (je UDFC01-UDFC40). Ist mindestens eines eingestellt, geht die Rechnung an das Reservierungsfeld (es hat Vorrang), sonst an das Profilfeld, und ist keines gefuellt, zur Sichtpruefung mit allen Adressen zur Auswahl. Leer lassen: die bisherige automatische Auswahl.",
     "udf_mail_profil": "",
     "udf_mail_reservierung": "",
