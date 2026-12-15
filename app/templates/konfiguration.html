@@ -32,7 +32,7 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <label>Passwort <span class="klein">({{ cfg.datenbank.passwort or 'nicht gesetzt' }})</span>
       {{ tipp('datenbank.passwort') }}<input name="datenbank.passwort" type="password" placeholder="unverändert lassen"></label>
     <label class="schalter"><input type="checkbox" name="datenbank.thick_mode" value="1"
-      {{ 'checked' if cfg.datenbank.thick_mode }}> Thick-Modus (nur bei Fehler DPY-3015){{ tipp('datenbank.thick_mode') }}</label>
+      {{ 'checked' if cfg.datenbank.thick_mode }}><span class="schalter-text"> Thick-Modus (nur bei Fehler DPY-3015){{ tipp('datenbank.thick_mode') }}</span></label>
     {# Fehlte hier: Wer den Thick-Modus brauchte, musste app.json von Hand
        bearbeiten — mit einfachen Backslashes im Windows-Pfad startete der
        Dienst danach nicht mehr. Hier eingetragen, speichert ihn die Seite
@@ -109,16 +109,16 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       Die Detailseite jeder Rechnung zeigt, welche Stufe gegriffen hat.</span>
     </div>
     <label class="schalter"><input type="checkbox" name="property.alternativname" value="1"
-      {{ 'checked' if cfg.property.alternativname is not defined or cfg.property.alternativname }}>
+      {{ 'checked' if cfg.property.alternativname is not defined or cfg.property.alternativname }}><span class="schalter-text">
       Alternate Name aus OPERA verwenden (<code>XCOMPANY_NAME</code>, <code>XLAST_NAME</code>,
       <code>XFIRST_NAME</code>), wenn gefüllt{{ tipp('property.alternativname') }}
       <span class="klein">— dort steht oft die Schreibweise mit Umlauten. Ausschalten, wenn
-      Ihr Haus das Feld für eine andere Schrift nutzt (z. B. chinesisch, kyrillisch).</span></label>
+      Ihr Haus das Feld für eine andere Schrift nutzt (z. B. chinesisch, kyrillisch).</span></span></label>
     <label class="schalter"><input type="checkbox" name="property.kaeufer_handelsname" value="1"
-      {{ 'checked' if cfg.property.kaeufer_handelsname is not defined or cfg.property.kaeufer_handelsname }}>
+      {{ 'checked' if cfg.property.kaeufer_handelsname is not defined or cfg.property.kaeufer_handelsname }}><span class="schalter-text">
       Handelsnamen des Käufers (BT-45, <code>PartyName</code>) in die XRechnung schreiben{{ tipp('property.kaeufer_handelsname') }}
       <span class="klein">— optional, der Name steht ohnehin im rechtlichen Namen (BT-44,
-      <code>RegistrationName</code>). Ausschalten, wenn Empfänger den doppelten Namen bemängeln.</span></label>
+      <code>RegistrationName</code>). Ausschalten, wenn Empfänger den doppelten Namen bemängeln.</span></span></label>
     <label class="hervor">Feld der Firmenkartei mit Leitweg-ID oder Käuferreferenz
       {{ tipp('property.udf_leitweg') }}<input name="property.udf_leitweg" value="{{ cfg.property.udf_leitweg or '' }}"
              placeholder="z. B. UDFC05" title="UDFC01 bis UDFC40, oder leer lassen">
@@ -185,7 +185,7 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
   <section class="karte">
     <h2>Mailversand</h2>
     <label class="schalter"><input type="checkbox" name="mail.aktiv" value="1"
-      {{ 'checked' if cfg.mail.aktiv }}> Versand aktiv{{ tipp('mail.aktiv') }}</label>
+      {{ 'checked' if cfg.mail.aktiv }}><span class="schalter-text"> Versand aktiv{{ tipp('mail.aktiv') }}</span></label>
     <label>SMTP-Server{{ tipp('mail.smtp_host') }}<input name="mail.smtp_host" value="{{ cfg.mail.smtp_host }}"></label>
     <label>Port{{ tipp('mail.smtp_port') }}<input name="mail.smtp_port" value="{{ cfg.mail.smtp_port }}"></label>
     <label>Verschlüsselung
@@ -237,13 +237,13 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <label>Profiltypen, die als Firma gelten (Komma)
       {{ tipp('auswahl.firmenprofile') }}<input name="auswahl.firmenprofile" value="{{ cfg.auswahl.firmenprofile|join(', ') }}"></label>
     <label class="schalter"><input type="checkbox" name="auswahl.reservierungsfirma_aufnehmen" value="1"
-      {{ 'checked' if cfg.auswahl.reservierungsfirma_aufnehmen }}> auch aufnehmen, wenn die Firma
-      nur an der Reservierung hängt{{ tipp('auswahl.reservierungsfirma_aufnehmen') }}</label>
+      {{ 'checked' if cfg.auswahl.reservierungsfirma_aufnehmen }}><span class="schalter-text"> auch aufnehmen, wenn die Firma
+      nur an der Reservierung hängt{{ tipp('auswahl.reservierungsfirma_aufnehmen') }}</span></label>
     <label class="schalter hervor">{{ tipp('auswahl.reservierungsfirma_pruefen') }}<input type="checkbox" name="auswahl.reservierungsfirma_pruefen" value="1"
       {{ 'checked' if cfg.auswahl.reservierungsfirma_pruefen }}> <strong>diese erst nach
       Sichtprüfung versenden</strong> — dort zahlt oft eine Privatperson</label>
     <label class="schalter"><input type="checkbox" name="auswahl.nur_inland" value="1"
-      {{ 'checked' if cfg.auswahl.nur_inland }}> nur inländische Empfänger{{ tipp('auswahl.nur_inland') }}</label>
+      {{ 'checked' if cfg.auswahl.nur_inland }}><span class="schalter-text"> nur inländische Empfänger{{ tipp('auswahl.nur_inland') }}</span></label>
     <label>Inlandskennzeichen (Komma)
       {{ tipp('auswahl.inlandskennzeichen') }}<input name="auswahl.inlandskennzeichen" value="{{ cfg.auswahl.inlandskennzeichen|join(', ') }}"></label>
     <label>Mindestbetrag brutto (0 = keine Grenze)
@@ -253,7 +253,7 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
   <section class="karte">
     <h2>Automatik</h2>
     <label class="schalter"><input type="checkbox" name="automatik.aktiv" value="1"
-      {{ 'checked' if cfg.automatik.aktiv }}> Automatik eingeschaltet{{ tipp('automatik.aktiv') }}</label>
+      {{ 'checked' if cfg.automatik.aktiv }}><span class="schalter-text"> Automatik eingeschaltet{{ tipp('automatik.aktiv') }}</span></label>
     <label class="schalter hervor">{{ tipp('automatik.testlauf') }}<input type="checkbox" name="automatik.testlauf" value="1"
       {{ 'checked' if cfg.automatik.testlauf }}> <strong>Testlauf</strong> — alles wird
       vorbereitet, aber nichts verschickt</label>
@@ -262,14 +262,14 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       {{ tipp('automatik.wartezeit_minuten') }}<input name="automatik.wartezeit_minuten" value="{{ cfg.automatik.wartezeit_minuten }}"></label>
     <label>Höchstens je Lauf{{ tipp('automatik.max_pro_lauf') }}<input name="automatik.max_pro_lauf" value="{{ cfg.automatik.max_pro_lauf }}"></label>
     <label class="schalter"><input type="checkbox" name="automatik.city_ledger_versenden" value="1"
-      {{ 'checked' if cfg.automatik.city_ledger_versenden }}>
+      {{ 'checked' if cfg.automatik.city_ledger_versenden }}><span class="schalter-text">
       <span>City-Ledger-Rechnungen automatisch versenden<br>
       <span class="klein">Aus: Debitorenrechnungen gehen nur von Hand hinaus. Sie sind
-      nicht bezahlt, sondern stehen beim Debitor offen.</span></span>{{ tipp('automatik.city_ledger_versenden') }}</label>
+      nicht bezahlt, sondern stehen beim Debitor offen.</span></span>{{ tipp('automatik.city_ledger_versenden') }}</span></label>
     <label class="schalter"><input type="checkbox" name="automatik.nur_mit_firmenbezug" value="1"
-      {{ 'checked' if cfg.automatik.nur_mit_firmenbezug }}> nur Rechnungen mit Firmenbezug aufnehmen{{ tipp('automatik.nur_mit_firmenbezug') }}</label>
+      {{ 'checked' if cfg.automatik.nur_mit_firmenbezug }}><span class="schalter-text"> nur Rechnungen mit Firmenbezug aufnehmen{{ tipp('automatik.nur_mit_firmenbezug') }}</span></label>
     <label class="schalter"><input type="checkbox" name="automatik.empfaenger_automatisch" value="1"
-      {{ 'checked' if cfg.automatik.empfaenger_automatisch }}> Empfänger automatisch vorbelegen{{ tipp('automatik.empfaenger_automatisch') }}</label>
+      {{ 'checked' if cfg.automatik.empfaenger_automatisch }}><span class="schalter-text"> Empfänger automatisch vorbelegen{{ tipp('automatik.empfaenger_automatisch') }}</span></label>
   </section>
 
   <section class="karte">
@@ -277,7 +277,7 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <p class="klein">Läuft ausschließlich lokal auf diesem Server. Eine fertige
        XRechnung enthält Kundendaten und gehört in keine Prüfseite im Internet.</p>
     <label class="schalter"><input type="checkbox" name="validierung.aktiv" value="1"
-      {{ 'checked' if cfg.validierung.aktiv }}> Validierung eingeschaltet{{ tipp('validierung.aktiv') }}</label>
+      {{ 'checked' if cfg.validierung.aktiv }}><span class="schalter-text"> Validierung eingeschaltet{{ tipp('validierung.aktiv') }}</span></label>
     <label class="schalter hervor">{{ tipp('validierung.pflicht') }}<input type="checkbox" name="validierung.pflicht" value="1"
       {{ 'checked' if cfg.validierung.pflicht }}> <strong>Pflicht</strong> — ohne
       eingerichteten Validator wird nicht versendet</label>
@@ -309,7 +309,7 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
        zuruecksendet, würde jedes Speichern die Angaben löschen. #}
   <h2>Aktualisierung</h2>
     <label class="schalter"><input type="checkbox" name="update.aktiv" value="1"
-      {{ 'checked' if cfg['update'].aktiv }}> Aktualisierung über GitHub erlaubt{{ tipp('update.aktiv') }}</label>
+      {{ 'checked' if cfg['update'].aktiv }}><span class="schalter-text"> Aktualisierung über GitHub erlaubt{{ tipp('update.aktiv') }}</span></label>
     {% if quelle_festgenagelt %}
     {# Steht die Quelle in der systemd-Unit, gehoert sie root — und dann darf
        sie hier nicht bearbeitbar sein, sonst suggeriert das Feld eine Wirkung,

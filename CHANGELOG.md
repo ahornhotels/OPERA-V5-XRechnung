@@ -13,6 +13,22 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.5.9] – 2026-12-15
+
+**ORA-00903 bei eingetragenen Anzahlungscodes behoben**
+- Waren unter Konfiguration → Anzahlungen einrichten Codes gespeichert
+  (`auswahl.anzahlungscodes`), scheiterten Einlesen und Vorprüfung mit
+  ORA-00903: Der dafür eingehängte Abfrageteil trug noch den Platzhalter
+  `@SCHEMA@` statt des Schemanamens. Jetzt steht dort das eingestellte Schema.
+- Der Datenbanktest unter Konfiguration meldete genau diese beiden Abfragen
+  (`invoice_list.sql`, `invoice_guard.sql`); nach dem Update ist er wieder grün.
+  Nichts einzustellen — die gespeicherten Codes bleiben und wirken jetzt.
+
+**Konfiguration: Schalter ragten über die Seite hinaus**
+- Die Beschriftungen der Ankreuzfelder (etwa „Alternate Name“ und „Handelsnamen
+  des Käufers (BT-45)“) brachen nicht um, die Karte „Leitweg-ID und
+  Käuferreferenz“ wurde breiter als die Seite. Sie brechen jetzt um.
+
 ## [1.5.8] – 2026-12-15
 
 **Detailseite: Kartenmarke statt „Karte“**
