@@ -5536,9 +5536,26 @@ _mit_c = opera._mit_anzahlungscodes(_roh_g, {"auswahl": {"anzahlungscodes": ["89
 pruefe("'8990', 'DEP1'" in _mit_c and "t.trx_code IN" in _mit_c
        and ":anzahlung_status" in _mit_c,
        f"OE3: eigene Codes kommen ZUSAETZLICH zur Statusregel hinzu")
+pruefe("@SCHEMA@" not in _mit_c and "OPERA.financial_transactions t" in _mit_c,
+       "OE3: im eingehaengten Teil ist das Schema eingesetzt (sonst ORA-00903)")
+_mit_s = opera._mit_anzahlungscodes(opera._sql("invoice_list.sql", {"datenbank": {"schema": "HOTEL$1"}}),
+                                    {"datenbank": {"schema": "HOTEL$1"}, "auswahl": {"anzahlungscodes": ["8990"]}})
+pruefe("@SCHEMA@" not in _mit_s and "HOTEL$1.financial_transactions t" in _mit_s,
+       "OE3: auch ein eigener Schemaname steht im eingehaengten Teil")
 _boese_c = opera._mit_anzahlungscodes(_roh_g, {"auswahl": {"anzahlungscodes": ["x'); DROP--"]}})
 pruefe("DROP" not in _boese_c and _boese_c == _roh_g,
        "OE3: ein unzulaessiger Code aendert die Abfrage nicht")
+# Schalter in der Konfiguration: label.schalter ist ein Flex-Container. Jedes
+# lose Textstueck, <code> und <span> darin wird ein eigenes Flex-Element und
+# bricht nicht um — die Karte ragte ueber die Seite hinaus. Der Text gehoert
+# deshalb in genau ein <span class="schalter-text">.
+import re as _re_s
+for _tpl in (BASE / "app" / "templates").glob("*.html"):
+    for _lab in _re_s.findall(r'<label class="schalter">(.*?)</label>', _tpl.read_text(encoding="utf-8"), _re_s.S):
+        pruefe('<span class="schalter-text">' in _lab,
+               f"{_tpl.name}: Schaltertext in einem Element ({_lab.split('name=')[-1][:40]})")
+pruefe("schalter-text" in (BASE / "app" / "static" / "stil.css").read_text(encoding="utf-8"),
+       "stil.css: der Schaltertext darf umbrechen")
 pruefe((BASE / "sql" / "opera" / "anzahlungscodes.sql").exists()
        and ":anzahlung_status" in _sql_ohne_kommentar("anzahlungscodes.sql")
        and "zahlungsart" in _sql_ohne_kommentar("anzahlungscodes.sql"),
