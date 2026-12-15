@@ -29,6 +29,25 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.5.8] – 2026-12-15
+
+**Detailseite: Kartenmarke statt „Karte“**
+- „Bezahlt über“ zeigt die Zahlungen mit ihrem Namen, etwa „Visa (100.00),
+  Bar (20.00)“ — wie im Zahlungstext (BT-20): Bezeichnung des Codes ohne
+  Kassen-Vorsatz („SumUp - “, „Manual - “, „PAYLINK - “) oder der eigene Name
+  unter Konfiguration → Zahlungsarten. Bisher stand dort nur „Karte“ aus der
+  OPERA-Kopfsumme, obwohl jede Marke einen eigenen Code hat.
+- City Ledger hat weiter Vorrang; sind die Zahlungen nicht lesbar, bleibt
+  die bisherige Anzeige.
+
+**Firmenname mit zweiter und dritter Zeile auch außerhalb der XRechnung**
+- `NAME2` und `NAME3` des Firmenprofils, seit 1.5.0 im Käufernamen der
+  XRechnung, stehen jetzt auch auf der Detailseite (Profil des Empfängers,
+  Firma und Reisebüro der Buchung) und in der Zahlungsanforderung (Dokument,
+  Mail, Liste). Bei Personen ändert sich nichts. Arbeitsliste und Suche
+  bleiben bei der ersten Zeile.
+- Nichts einzustellen.
+
 ## [1.5.7] – 2026-12-14
 
 **KoSIT: Warnungen sperren keine Rechnung mehr**

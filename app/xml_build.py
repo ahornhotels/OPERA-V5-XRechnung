@@ -404,6 +404,20 @@ def zahlart_text(roh) -> str:
     return _ZAHLART_DEUTSCH.get(text.lower(), text)
 
 
+def zahlarten_uebersicht(zahlungen) -> list[tuple[str, float]]:
+    """Fuer die Detailseite: je Zahlart (eigener Name oder die Bezeichnung des
+    Codes, wie im Zahlungstext) die Summe, in der Reihenfolge des ersten
+    Auftretens. Vorher stand dort nur "Karte" aus der OPERA-Kopfsumme CCPAY —
+    obwohl jede Marke in OPERA einen eigenen Code hat."""
+    je: dict[str, Decimal] = {}
+    for z in zahlungen or []:
+        art = (" ".join(str(z.get("zahlart") or "").split()) if z.get("zahlart_fest")
+               else zahlart_text(z.get("zahlart"))) or str(z.get("code") or "?")
+        je[art] = je.get(art, Decimal(0)) + _dez(z.get("betrag"))
+    return [(k, float(v.quantize(Decimal("0.01")))) for k, v in je.items()
+            if v.quantize(Decimal("0.01")) != 0]
+
+
 def _betrag_de(wert: Decimal) -> str:
     return f"{wert:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 

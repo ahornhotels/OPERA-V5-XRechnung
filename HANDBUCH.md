@@ -543,7 +543,10 @@ und genau deshalb ist die Angabe dort wertvoll.
 **Firmenname (BT-44/BT-45).** Die zweite und dritte Namenszeile des
 Firmenprofils (`NAME2`, `NAME3`) gehören zum Namen: Ein auf zwei Zeilen
 umgebrochener Firmenname oder eine eigens gepflegte Rechtsform („GmbH & Co.
-KG“) steht vollständig in der XRechnung. Übernommen wird, was am Profil steht,
+KG“) steht vollständig in der XRechnung — seit 1.5.8 auch auf der Detailseite
+(Profil des Empfängers, Firma und Reisebüro der Buchung) und in der
+Zahlungsanforderung. Arbeitsliste und Suche zeigen weiter nur die erste
+Zeile. Übernommen wird, was am Profil steht,
 ohne Filter — steht dort eine Abteilung oder ein Ansprechpartner, gehört das
 in OPERA korrigiert. Nicht angehängt wird, was schon im Namen steht, und
 nichts, wenn auf dem Beleg eine andere Firma steht als die des Profils.
@@ -593,6 +596,11 @@ Die Zahlart ist die Bezeichnung des Codes in OPERA ohne Vorsatz der Kasse
 („SumUp - Visa“ wird „Visa“), nie der Buchungstext. Keinen Text gibt es bei
 offenem Betrag, Gutschrift, Erstattung oder wenn die Zahlungen nicht zum
 gezahlten Betrag passen — lieber keiner als ein falscher.
+
+**Detailseite: „Bezahlt über“.** Dort stehen die Zahlungen mit denselben
+Namen wie im Zahlungstext, etwa „Visa (100.00), Bar (20.00)“ — nicht mehr nur
+„Karte“. Läuft die Rechnung über den City Ledger, steht wie bisher „City
+Ledger … Debitorenkonto, also die Firma“.
 
 **Welche Codes zählen als Zahlung?** Das ist von Haus zu Haus verschieden —
 deshalb die Seite **Konfiguration → Zahlungsarten einrichten**, einmal pro Haus:

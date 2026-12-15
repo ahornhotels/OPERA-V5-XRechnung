@@ -229,6 +229,7 @@
       <dt>Bezahlt über</dt>
       <dd>{% if buchung.city_ledger and buchung.city_ledger != 0 %}<strong>City Ledger</strong>
             ({{ '%.2f'|format(buchung.city_ledger) }}) — Debitorenkonto, also die Firma
+          {% elif bezahlt_mit %}{% for art, betrag in bezahlt_mit %}{{ art }} ({{ '%.2f'|format(betrag) }}){% if not loop.last %}, {% endif %}{% endfor %}
           {% elif buchung.karte and buchung.karte > 0 %}Karte ({{ '%.2f'|format(buchung.karte) }})
           {% elif buchung.bar and buchung.bar > 0 %}bar ({{ '%.2f'|format(buchung.bar) }})
           {% else %}—{% endif %}</dd>

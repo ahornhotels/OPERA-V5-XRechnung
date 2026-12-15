@@ -20,8 +20,13 @@ SELECT r.resv_name_id,
        f.company_name                       AS firmenname_beleg,
        COALESCE(c.company, c.legal_company, TRIM(TRIM(c."LAST") || CASE WHEN c."FIRST" IS NOT NULL THEN ', ' || c."FIRST" END))                               AS firma_profil,
        c.name_type                           AS firma_typ,
+       -- Zweite und dritte Namenszeile, nur bei Firmen (opera.buchungsfirma).
+       CASE WHEN c.company IS NOT NULL THEN c.name2 END AS firma_name2,
+       CASE WHEN c.company IS NOT NULL THEN c.name3 END AS firma_name3,
        r.travel_agent_id,
        COALESCE(t.company, t.legal_company, TRIM(TRIM(t."LAST") || CASE WHEN t."FIRST" IS NOT NULL THEN ', ' || t."FIRST" END))                               AS reisebuero,
+       CASE WHEN t.company IS NOT NULL THEN t.name2 END AS reisebuero_name2,
+       CASE WHEN t.company IS NOT NULL THEN t.name3 END AS reisebuero_name3,
        r.group_id,
        COALESCE(g.company, g.legal_company, TRIM(TRIM(g."LAST") || CASE WHEN g."FIRST" IS NOT NULL THEN ', ' || g."FIRST" END))                               AS gruppe,
        -- Zahler zum Vergleich
