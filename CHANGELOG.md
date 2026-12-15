@@ -13,6 +13,29 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.6.0] – 2026-12-15
+
+**Microsoft 365: Anmeldung am Mailserver mit OAuth statt Passwort**
+- Microsoft schaltet für Exchange Online die Anmeldung mit Passwort ab
+  (standardmäßig ab Ende Dezember 2026). Unter Konfiguration → Mailversand
+  gibt es jetzt die Auswahl „Anmeldung am Mailserver“: „Benutzer und Passwort“
+  oder „Microsoft 365 (OAuth)“, dazu Mandant, Anwendungs-ID und Geheimnis.
+- **Bestehende Installationen ändern sich nicht.** Vorgabe ist „Benutzer und
+  Passwort“; ohne Umstellung läuft der Versand genau wie bisher.
+- Versendet wird weiter per SMTP (`smtp.office365.com`, Port 587, starttls):
+  Blindkopien, erlaubte Empfänger und die Meldung abgelehnter Adressen bleiben
+  unverändert. Kein neues Paket nötig.
+- Die Umstellung wird nur gespeichert, wenn die OAuth-Angaben vollständig sind.
+  Fehlermeldungen nennen die Ursache (Geheimnis falsch oder abgelaufen,
+  Zustimmung fehlt, Postfachberechtigung fehlt, Netz).
+- Einrichtung in Entra ID und Exchange Schritt für Schritt im Handbuch,
+  Abschnitt „Microsoft 365: Anmeldung mit OAuth“.
+
+**Konfiguration: letzte Schalter brechen um**
+- Die eingerückten Schalter „diese erst nach Sichtprüfung versenden“,
+  „Testlauf“ und „Pflicht“ waren in 1.5.9 noch nicht umgestellt; das
+  Fragezeichen stand vor dem Kästchen und der Text zweispaltig.
+
 ## [1.5.9] – 2026-12-15
 
 **ORA-00903 bei eingetragenen Anzahlungscodes behoben**

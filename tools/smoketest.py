@@ -2405,6 +2405,47 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
     pruefe(config.laden()["update"]["token"] == "github_pat_FRISCH_EINGETRAGEN",
            "und er ist zur Laufzeit weiterhin brauchbar")
 
+    # --- 1.6.0: Anmeldung am Mailserver auf der Konfigurationsseite --------
+    _mvor = dict(config.laden()["mail"])
+    _kseite_m = klient.get("/konfiguration").text
+    pruefe(_mvor.get("anmeldung") == "passwort" and 'name="mail.anmeldung"' in _kseite_m
+           and 'value="passwort" selected' in _kseite_m,
+           "Konfiguration: Anmeldung steht auf Benutzer und Passwort (Vorgabe)")
+    _r = klient.post("/konfiguration", data={"mail.anmeldung": "oauth_m365"}, follow_redirects=False)
+    pruefe("NICHT" in _r.headers.get("location", "")
+           and config.laden()["mail"]["anmeldung"] == "passwort",
+           "Konfiguration: unvollstaendiges OAuth wird nicht gespeichert, Versand bleibt beim Passwort")
+    _r = klient.post("/konfiguration", data={"mail.anmeldung": "irgendwas"}, follow_redirects=False)
+    pruefe("NICHT" in _r.headers.get("location", ""),
+           "Konfiguration: eine unbekannte Anmeldung wird nicht gespeichert")
+    _r = klient.post("/konfiguration", data={
+        "mail.anmeldung": "oauth_m365", "mail.oauth_mandant": " hotel.onmicrosoft.com ",
+        "mail.oauth_client_id": "11111111-2222-3333-4444-555555555555",
+        "mail.oauth_geheimnis": "GEHEIM~frisch.eingetragen", "mail.benutzer": "rechnung@haus.example",
+        "mail.verschluesselung": "starttls"}, follow_redirects=False)
+    _mdatei = (config.CONFIG_DIR / "app.json").read_text(encoding="utf-8")
+    _mnach = config.laden()["mail"]
+    pruefe("NICHT" not in _r.headers.get("location", "")
+           and _mnach["anmeldung"] == "oauth_m365" and _mnach["oauth_mandant"] == "hotel.onmicrosoft.com"
+           and _mnach["oauth_geheimnis"] == "GEHEIM~frisch.eingetragen",
+           "Konfiguration: vollstaendiges OAuth wird gespeichert")
+    pruefe("GEHEIM~frisch.eingetragen" not in _mdatei
+           and _json.loads(_mdatei)["mail"]["oauth_geheimnis"].startswith("enc:")
+           and "GEHEIM~frisch.eingetragen" not in klient.get("/konfiguration").text,
+           "Konfiguration: das Geheimnis steht verschluesselt in der Datei und nie auf der Seite")
+    pruefe(_mnach.get("passwort") == _mvor.get("passwort"),
+           "Konfiguration: das bisherige Passwort bleibt fuer den Rueckweg gespeichert")
+    klient.post("/konfiguration", data={"mail.anmeldung": "oauth_m365", "mail.oauth_geheimnis": ""},
+                follow_redirects=False)
+    pruefe(config.laden()["mail"]["oauth_geheimnis"] == "GEHEIM~frisch.eingetragen",
+           "Konfiguration: ein leeres Geheimnisfeld laesst das gespeicherte stehen")
+    klient.post("/konfiguration", data={"mail.anmeldung": "passwort", "mail.benutzer": _mvor.get("benutzer") or "",
+                                        "mail.oauth_mandant": "", "mail.oauth_client_id": ""},
+                follow_redirects=False)
+    pruefe(config.laden()["mail"]["anmeldung"] == "passwort"
+           and config.laden()["mail"].get("passwort") == _mvor.get("passwort"),
+           "Konfiguration: zurueck auf Benutzer und Passwort geht jederzeit")
+
     # Und ein Speichern anderer Felder darf sie nicht loeschen.
     #
     # Verglichen wird gegen den Stand DIREKT VOR dem Speichern, nicht gegen
@@ -4583,6 +4624,14 @@ class _FalscherServer:
     def login(self, benutzer, passwort):
         _smtp_protokoll.append(("login", benutzer))
 
+    fehler_auth = None
+
+    def auth(self, mechanismus, antwort, initial_response_ok=True):
+        _smtp_protokoll.append(("auth", mechanismus, antwort(), antwort(b"challenge")))
+        if _FalscherServer.fehler_auth is not None:
+            raise _FalscherServer.fehler_auth
+        return (235, b"2.7.0 Authentication successful")
+
     def send_message(self, nachricht, from_addr=None, to_addrs=None):
         _smtp_protokoll.append(("senden", list(to_addrs)))
         _smtp_protokoll.append(("nachricht", nachricht))
@@ -4672,6 +4721,173 @@ try:
     pruefe(_mailer.datum_deutsch("2026-11-09") == "09.11.2026" and _mailer.datum_deutsch("ZA-2026-0001") == "ZA-2026-0001"
            and _mailer.datum_deutsch(1400095) == 1400095,
            "nur echte Datumsangaben werden umgestellt, Nummern bleiben")
+    # --- 1.6.0: Microsoft 365 mit OAuth ------------------------------------
+    # Erst der bisherige Weg: Ohne Eintrag und mit "passwort" meldet sich die
+    # Anwendung genau wie vorher an, und es geht keine Anfrage an Microsoft.
+    from app import m365 as _m365
+    import urllib.error as _uerr
+    _tok_anfragen = []
+    _echt_abrufen = _m365._abrufen
+
+    def _tok_ok(url, daten, sekunden):
+        _tok_anfragen.append((url, daten.decode()))
+        return {"access_token": f"TOKEN{len(_tok_anfragen)}", "expires_in": 3599, "token_type": "Bearer"}
+    _m365._abrufen = _tok_ok
+    _m365.vergessen()
+    for _wert in (None, "passwort", "PASSWORT"):
+        _mc = json.loads(json.dumps(_mcfg))
+        if _wert is None:
+            _mc["mail"].pop("anmeldung", None)
+        else:
+            _mc["mail"]["anmeldung"] = _wert
+        _smtp_protokoll.clear()
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe([e[0] for e in _smtp_protokoll if e[0] in ("login", "auth")] == ["login"]
+               and not _tok_anfragen,
+               f"OAuth: Anmeldung {_wert!r} meldet sich wie bisher mit Passwort an, ohne Microsoft")
+    _mc = json.loads(json.dumps(_mcfg))
+    _mc["mail"].update(anmeldung="oauth_m365", smtp_host="smtp.office365.com",
+                       benutzer="rechnung@haus.example", passwort="altes-passwort",
+                       oauth_mandant="hotel.onmicrosoft.com",
+                       oauth_client_id="11111111-2222-3333-4444-555555555555",
+                       oauth_geheimnis="GEHEIM~wert")
+    _smtp_protokoll.clear()
+    _erg = _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+    _au = [e for e in _smtp_protokoll if e[0] == "auth"]
+    pruefe(len(_tok_anfragen) == 1
+           and _tok_anfragen[0][0] == "https://login.microsoftonline.com/hotel.onmicrosoft.com/oauth2/v2.0/token"
+           and "grant_type=client_credentials" in _tok_anfragen[0][1]
+           and "scope=https%3A%2F%2Foutlook.office365.com%2F.default" in _tok_anfragen[0][1]
+           and "client_id=11111111-2222-3333-4444-555555555555" in _tok_anfragen[0][1],
+           "OAuth: Token per Client Credentials fuer outlook.office365.com beim Mandanten")
+    pruefe(len(_au) == 1 and _au[0][1] == "XOAUTH2"
+           and _au[0][2] == "user=rechnung@haus.example\x01auth=Bearer TOKEN1\x01\x01"
+           and _au[0][3] == "" and not any(e[0] == "login" for e in _smtp_protokoll),
+           "OAuth: XOAUTH2 mit Postfach und Token, kein Passwort-Login, leere Antwort auf 334")
+    pruefe(any(e[0] == "senden" for e in _smtp_protokoll) and str(_erg).startswith("<"),
+           "OAuth: danach wird ganz normal gesendet")
+    _smtp_protokoll.clear()
+    _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+    pruefe(len(_tok_anfragen) == 1, "OAuth: das Token wird gemerkt, nicht bei jeder Mail neu geholt")
+    _jetzt_spaeter = __import__("time").time() + 3599
+    _m365.token(_mc["mail"], jetzt=lambda: _jetzt_spaeter)
+    pruefe(len(_tok_anfragen) == 2, "OAuth: kurz vor Ablauf wird ein neues geholt")
+    # Fehler beim Token: keine Verbindung zum Mailserver, klare Meldung.
+    _m365.vergessen()
+
+    def _tok_401(url, daten, sekunden):
+        import io as _io
+        raise _uerr.HTTPError(url, 401, "Unauthorized", {}, _io.BytesIO(
+            b'{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided.\r\nTrace ID: x"}'))
+    _m365._abrufen = _tok_401
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: falsches Geheimnis scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("AADSTS7000215" in str(e) and "Wert" in str(e) and "Trace" not in str(e)
+               and not _smtp_protokoll,
+               f"OAuth: falsches Geheimnis — Ursache genannt, keine SMTP-Verbindung ({str(e)[:70]})")
+
+    def _tok_netz(url, daten, sekunden):
+        raise _uerr.URLError("timed out")
+    _m365._abrufen = _tok_netz
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: Microsoft nicht erreichbar scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("nicht erreichbar" in str(e) and "443" in str(e) and not _smtp_protokoll,
+               "OAuth: Microsoft nicht erreichbar — Hinweis auf HTTPS, keine SMTP-Verbindung")
+
+    def _tok_leer(url, daten, sekunden):
+        return {"token_type": "Bearer"}
+    _m365._abrufen = _tok_leer
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: Antwort ohne Token scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("kein Token" in str(e), "OAuth: eine Antwort ohne Token ist ein Fehler, kein leeres Token")
+    # Der Mailserver lehnt die Anmeldung ab: Hinweis auf die Postfachrechte,
+    # gemerktes Token verworfen.
+    _m365._abrufen = _tok_ok
+    _FalscherServer.fehler_auth = _smtplib.SMTPAuthenticationError(
+        535, b"5.7.3 Authentication unsuccessful")
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: abgelehnte Anmeldung scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("535" in str(e) and "Add-MailboxPermission" in str(e)
+               and not any(x[0] == "senden" for x in _smtp_protokoll) and not _m365._cache,
+               "OAuth: abgelehnte Anmeldung — nichts gesendet, Hinweis auf Postfachrechte, Token verworfen")
+    _FalscherServer.fehler_auth = None
+    # Unvollstaendig oder ohne Verschluesselung: gar nicht erst anfangen.
+    _tok_anfragen.clear()
+    for _feld, _wert, _text in (("oauth_geheimnis", "", "Geheimnis"),
+                                ("oauth_client_id", "keine-guid", "keine GUID"),
+                                ("oauth_mandant", "evil.example/../x?", "weder"),
+                                ("benutzer", "a@b.example; c@d.example", "Postfachadresse"),
+                                ("verschluesselung", "keine", "starttls")):
+        _mx = json.loads(json.dumps(_mc))
+        _mx["mail"][_feld] = _wert
+        if _feld == "benutzer":
+            _mx["mail"]["absender"] = "rechnung@haus.example"
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"OAuth: {_feld}={_wert!r} wird abgelehnt")
+        except _mailer.MailFehler as e:
+            pruefe(_text in str(e) and not _smtp_protokoll and not _tok_anfragen,
+                   f"OAuth: {_feld}={_wert!r} — abgelehnt, bevor irgendetwas hinausgeht")
+    _mx = json.loads(json.dumps(_mc))
+    _mx["mail"]["anmeldung"] = "oauth"
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "eine unbekannte Anmeldung wird abgelehnt")
+    except _mailer.MailFehler as e:
+        pruefe("Unbekannte Anmeldung" in str(e), "eine unbekannte Anmeldung wird abgelehnt, nicht geraten")
+    _ft = _m365._fehler_text(b'{"error_description":"AADSTS900023: Specified tenant identifier is invalid. Trace ID: t1 Correlation ID: c1"}')
+    pruefe("ungültig" in _ft and "gibt es nicht" not in _ft and "Trace" not in _ft,
+           "OAuth: Fehlercode exakt zugeordnet (AADSTS900023 ist nicht AADSTS90002), ohne Trace-ID")
+    pruefe(_m365._fehler_text(b"<html>Proxy Error 502</html>") == "<html>Proxy Error 502</html>",
+           "OAuth: eine Antwort ohne JSON (Proxy) wird gezeigt, nicht verschluckt")
+    pruefe(_m365.einstellungen_pruefen(dict(_mc["mail"], oauth_mandant="12345678-aaaa-bbbb-cccc-1234567890ab")) == [],
+           "OAuth: eine Verzeichnis-ID (GUID) als Mandant geht ebenso")
+    # Mit dem ECHTEN smtplib: Die Antwortfunktion muss zu dessen Ablauf
+    # passen (erste Antwort ohne Argument, auf 334 eine leere Zeile).
+    import base64 as _b64
+    _s = _echt_smtp()
+    _dialog = []
+
+    def _docmd_fehler(cmd, args=""):
+        _dialog.append((cmd, args))
+        return (334, _b64.b64encode(b'{"status":"401"}')) if cmd == "AUTH" else (535, b"5.7.3 Authentication unsuccessful")
+    _s.docmd = _docmd_fehler
+    try:
+        _s.auth("XOAUTH2", _m365.xoauth2("rechnung@haus.example", "TOK"), initial_response_ok=True)
+        pruefe(False, "echtes smtplib: abgelehnte XOAUTH2-Anmeldung wirft")
+    except _smtplib.SMTPAuthenticationError as e:
+        pruefe(e.smtp_code == 535
+               and _dialog[0] == ("AUTH", "XOAUTH2 " + _b64.b64encode(
+                   b"user=rechnung@haus.example\x01auth=Bearer TOK\x01\x01").decode())
+               and _dialog[1][0] == "",
+               "echtes smtplib: XOAUTH2 mit erster Antwort, auf 334 eine leere Zeile, dann 535")
+    _s2 = _echt_smtp()
+    _s2.docmd = lambda cmd, args="": (235, b"2.7.0 Authentication successful")
+    pruefe(_s2.auth("XOAUTH2", _m365.xoauth2("rechnung@haus.example", "TOK"),
+                    initial_response_ok=True)[0] == 235,
+           "echtes smtplib: angenommene XOAUTH2-Anmeldung")
+    _m365._abrufen = _echt_abrufen
+    _m365.vergessen()
+    # Eine bestehende Konfiguration ohne die neuen Felder: ergaenzt um
+    # "passwort", alle eigenen Werte bleiben, wie sie sind.
+    _alt_m = {"mail": {"aktiv": True, "smtp_host": "mail.haus.example", "benutzer": "x", "passwort": "enc:abc"}}
+    _erg_m, _neu_m = _config._ergaenzen(json.loads((BASE / "config" / "app.example.json").read_text(encoding="utf-8")), _alt_m)
+    pruefe(_erg_m["mail"]["anmeldung"] == "passwort" and _erg_m["mail"]["smtp_host"] == "mail.haus.example"
+           and _erg_m["mail"]["benutzer"] == "x" and _erg_m["mail"]["passwort"] == "enc:abc"
+           and "mail.anmeldung" in _neu_m and ("mail", "oauth_geheimnis") in _config.GEHEIM,
+           "Aktualisierung: bestehender Mailversand bekommt Anmeldung 'passwort', sonst unveraendert")
 finally:
     _smtplib.SMTP, _smtplib.SMTP_SSL = _echt_smtp, _echt_smtp_ssl
 # Befund 41: PDF-Ordner relativ zur Installation.
@@ -5514,7 +5730,7 @@ pruefe("DROP" not in _boese_c and _boese_c == _roh_g,
 # deshalb in genau ein <span class="schalter-text">.
 import re as _re_s
 for _tpl in (BASE / "app" / "templates").glob("*.html"):
-    for _lab in _re_s.findall(r'<label class="schalter">(.*?)</label>', _tpl.read_text(encoding="utf-8"), _re_s.S):
+    for _lab in _re_s.findall(r'<label class="schalter(?: [^"]*)?">(.*?)</label>', _tpl.read_text(encoding="utf-8"), _re_s.S):
         pruefe('<span class="schalter-text">' in _lab,
                f"{_tpl.name}: Schaltertext in einem Element ({_lab.split('name=')[-1][:40]})")
 pruefe("schalter-text" in (BASE / "app" / "static" / "stil.css").read_text(encoding="utf-8"),

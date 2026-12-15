@@ -197,6 +197,23 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <label>Benutzer{{ tipp('mail.benutzer') }}<input name="mail.benutzer" value="{{ cfg.mail.benutzer }}"></label>
     <label>Passwort <span class="klein">({{ cfg.mail.passwort or 'nicht gesetzt' }})</span>
       {{ tipp('mail.passwort') }}<input name="mail.passwort" type="password" placeholder="unverändert lassen"></label>
+    {% set anmeldung = (cfg.mail.anmeldung or 'passwort')|lower %}
+    <label>Anmeldung am Mailserver{{ tipp('mail.anmeldung') }}<select name="mail.anmeldung">
+        <option value="passwort" {{ 'selected' if anmeldung == 'passwort' }}>Benutzer und Passwort</option>
+        <option value="oauth_m365" {{ 'selected' if anmeldung == 'oauth_m365' }}>Microsoft 365 (OAuth)</option>
+      </select>
+      <span class="klein">Microsoft schaltet die Anmeldung mit Passwort für Exchange Online ab.
+      Mit „Microsoft 365 (OAuth)“ gilt das Passwort oben nicht mehr; der Benutzer ist dann das
+      Postfach, aus dem gesendet wird. Server <code>smtp.office365.com</code>, Port 587, starttls.
+      Gespeichert wird nur, wenn die drei Felder darunter vollständig sind.</span></label>
+    <label>Mandant (Verzeichnis-ID) <span class="klein">— nur für Microsoft 365 (OAuth)</span>
+      {{ tipp('mail.oauth_mandant') }}<input name="mail.oauth_mandant" value="{{ cfg.mail.oauth_mandant or '' }}"
+        placeholder="z. B. 12345678-abcd-… oder ihr-hotel.onmicrosoft.com"></label>
+    <label>Anwendungs-ID (Client-ID) <span class="klein">— nur für Microsoft 365 (OAuth)</span>
+      {{ tipp('mail.oauth_client_id') }}<input name="mail.oauth_client_id" value="{{ cfg.mail.oauth_client_id or '' }}"
+        placeholder="GUID aus Entra ID → App-Registrierungen"></label>
+    <label>Geheimnis (Client Secret) <span class="klein">({{ cfg.mail.oauth_geheimnis or 'nicht gesetzt' }}) — nur für Microsoft 365 (OAuth)</span>
+      {{ tipp('mail.oauth_geheimnis') }}<input name="mail.oauth_geheimnis" type="password" placeholder="unverändert lassen"></label>
     <label>Absender{{ tipp('mail.absender') }}<input name="mail.absender" value="{{ cfg.mail.absender }}"></label>
     <label>Absendername{{ tipp('mail.absender_name') }}<input name="mail.absender_name" value="{{ cfg.mail.absender_name }}"></label>
     <label class="hervor">BCC (immer mitgesendet)
@@ -239,9 +256,9 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <label class="schalter"><input type="checkbox" name="auswahl.reservierungsfirma_aufnehmen" value="1"
       {{ 'checked' if cfg.auswahl.reservierungsfirma_aufnehmen }}><span class="schalter-text"> auch aufnehmen, wenn die Firma
       nur an der Reservierung hängt{{ tipp('auswahl.reservierungsfirma_aufnehmen') }}</span></label>
-    <label class="schalter hervor">{{ tipp('auswahl.reservierungsfirma_pruefen') }}<input type="checkbox" name="auswahl.reservierungsfirma_pruefen" value="1"
-      {{ 'checked' if cfg.auswahl.reservierungsfirma_pruefen }}> <strong>diese erst nach
-      Sichtprüfung versenden</strong> — dort zahlt oft eine Privatperson</label>
+    <label class="schalter hervor"><input type="checkbox" name="auswahl.reservierungsfirma_pruefen" value="1"
+      {{ 'checked' if cfg.auswahl.reservierungsfirma_pruefen }}><span class="schalter-text"> <strong>diese erst nach
+      Sichtprüfung versenden</strong> — dort zahlt oft eine Privatperson{{ tipp('auswahl.reservierungsfirma_pruefen') }}</span></label>
     <label class="schalter"><input type="checkbox" name="auswahl.nur_inland" value="1"
       {{ 'checked' if cfg.auswahl.nur_inland }}><span class="schalter-text"> nur inländische Empfänger{{ tipp('auswahl.nur_inland') }}</span></label>
     <label>Inlandskennzeichen (Komma)
@@ -254,9 +271,9 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <h2>Automatik</h2>
     <label class="schalter"><input type="checkbox" name="automatik.aktiv" value="1"
       {{ 'checked' if cfg.automatik.aktiv }}><span class="schalter-text"> Automatik eingeschaltet{{ tipp('automatik.aktiv') }}</span></label>
-    <label class="schalter hervor">{{ tipp('automatik.testlauf') }}<input type="checkbox" name="automatik.testlauf" value="1"
-      {{ 'checked' if cfg.automatik.testlauf }}> <strong>Testlauf</strong> — alles wird
-      vorbereitet, aber nichts verschickt</label>
+    <label class="schalter hervor"><input type="checkbox" name="automatik.testlauf" value="1"
+      {{ 'checked' if cfg.automatik.testlauf }}><span class="schalter-text"> <strong>Testlauf</strong> — alles wird
+      vorbereitet, aber nichts verschickt{{ tipp('automatik.testlauf') }}</span></label>
     <label>Takt in Minuten{{ tipp('automatik.poll_minuten') }}<input name="automatik.poll_minuten" value="{{ cfg.automatik.poll_minuten }}"></label>
     <label>Wartezeit bis Versand (Minuten)
       {{ tipp('automatik.wartezeit_minuten') }}<input name="automatik.wartezeit_minuten" value="{{ cfg.automatik.wartezeit_minuten }}"></label>
@@ -278,9 +295,9 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
        XRechnung enthält Kundendaten und gehört in keine Prüfseite im Internet.</p>
     <label class="schalter"><input type="checkbox" name="validierung.aktiv" value="1"
       {{ 'checked' if cfg.validierung.aktiv }}><span class="schalter-text"> Validierung eingeschaltet{{ tipp('validierung.aktiv') }}</span></label>
-    <label class="schalter hervor">{{ tipp('validierung.pflicht') }}<input type="checkbox" name="validierung.pflicht" value="1"
-      {{ 'checked' if cfg.validierung.pflicht }}> <strong>Pflicht</strong> — ohne
-      eingerichteten Validator wird nicht versendet</label>
+    <label class="schalter hervor"><input type="checkbox" name="validierung.pflicht" value="1"
+      {{ 'checked' if cfg.validierung.pflicht }}><span class="schalter-text"> <strong>Pflicht</strong> — ohne
+      eingerichteten Validator wird nicht versendet{{ tipp('validierung.pflicht') }}</span></label>
     <label>Java{{ tipp('validierung.java') }}<input name="validierung.java" value="{{ cfg.validierung.java }}"></label>
     <label>Validator-JAR{{ tipp('validierung.kosit_jar') }}<input name="validierung.kosit_jar" value="{{ cfg.validierung.kosit_jar }}"></label>
     {# Der Versionsschalter steht beim Validator, weil beide zusammengehoeren:
