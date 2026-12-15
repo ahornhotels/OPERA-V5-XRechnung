@@ -25,7 +25,8 @@ KEY_FILE = CONFIG_DIR / "secret.key"
 # Felder, die verschluesselt in der Datei stehen und in der Oberflaeche nie
 # im Klartext erscheinen. Wer hier ein Feld vergisst, merkt es nicht: Der Wert
 # funktioniert, er steht nur offen da.
-GEHEIM = [("datenbank", "passwort"), ("mail", "passwort"), ("update", "token")]
+GEHEIM = [("datenbank", "passwort"), ("mail", "passwort"), ("update", "token"),
+          ("mail", "oauth_geheimnis")]
 PREFIX = "enc:"
 
 
