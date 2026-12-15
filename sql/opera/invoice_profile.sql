@@ -13,6 +13,10 @@ SELECT n.name_id,
        NVL(n.xfirst_name, n."FIRST")                     AS first,
        NVL(n.xcompany_name, n.company) AS company,
        n.legal_company,
+       -- Zweite und dritte Namenszeile, nur bei Firmen (opera.profil haengt
+       -- sie an den Firmennamen, wie in der XRechnung seit 1.5.0).
+       CASE WHEN NVL(n.xcompany_name, n.company) IS NOT NULL THEN n.name2 END AS name2,
+       CASE WHEN NVL(n.xcompany_name, n.company) IS NOT NULL THEN n.name3 END AS name3,
        n.name_type,
        n.tax1_no,
        n.tax2_no,

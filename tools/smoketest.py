@@ -751,6 +751,38 @@ for kopf, erwartet in (
            ["buyerreference_quelle"] == erwartet,
            f"Herkunft wird als '{erwartet}' benannt")
 
+# 1.5.8: NAME2/NAME3 auch auf Detailseite und Zahlungsanforderung.
+pruefe(opera.namenszeilen(" Beispiel  GmbH ", "& Co. KG", "beispiel gmbh") == ("Beispiel GmbH & Co. KG", ["& Co. KG"]),
+       "NAME2/NAME3: angehaengt, Wiederholung weggelassen, Leerzeichen bereinigt")
+pruefe(opera.namenszeilen("", "Einkauf", None) == ("", []), "NAME2/NAME3: ohne Namen nichts anhaengen")
+_echt_abf158 = opera.db.abfrage
+try:
+    opera.db.abfrage = lambda sql, parameter=None: [{"name": "Beispiel GmbH", "company": "Beispiel GmbH",
+                                                     "name2": "& Co. KG", "name3": None}]
+    _p158 = opera.profil(cfg, 1)
+    pruefe(_p158["company"] == "Beispiel GmbH & Co. KG" and _p158["name"] == "Beispiel GmbH & Co. KG",
+           f"Detailseite, Profil: Firmenname mit NAME2 ({_p158})")
+    opera.db.abfrage = lambda sql, parameter=None: [{"firma_profil": "Beispiel GmbH", "firma_name2": "Werk Nord",
+                                                     "reisebuero": "Reisen AG", "reisebuero_name3": "Filiale 3"}]
+    _b158 = opera.buchungsfirma(1)
+    pruefe(_b158["firma_profil"] == "Beispiel GmbH Werk Nord" and _b158["reisebuero"] == "Reisen AG Filiale 3",
+           f"Detailseite, Buchung: Firma und Reisebuero mit NAME2/NAME3 ({_b158})")
+    import app.zahlungsanforderung as _za158
+    opera.db.abfrage = lambda sql, parameter=None: (
+        [{"name": "Beispiel GmbH", "name2": "& Co. KG", "name3": "Buchhaltung"}]
+        if "profil_anschrift" in sql or "address1" in sql else [])
+    _k158 = _za158.kunde(cfg, 1)
+    pruefe(_k158["name"] == "Beispiel GmbH & Co. KG Buchhaltung",
+           f"Zahlungsanforderung: Kundenname mit NAME2/NAME3 ({_k158['name']})")
+    opera.db.abfrage = lambda sql, parameter=None: [{"name": "Muster, Erika", "name2": None, "name3": None}]
+    pruefe(_za158.kunde(cfg, 1)["name"] == "Muster, Erika", "Zahlungsanforderung: Person bleibt, wie sie ist")
+finally:
+    opera.db.abfrage = _echt_abf158
+for _sqlname in ("invoice_profile.sql", "profil_anschrift.sql", "invoice_buchungsfirma.sql"):
+    _txt158 = (pathlib.Path(__file__).resolve().parent.parent / "sql" / "opera" / _sqlname).read_text(encoding="utf-8").lower()
+    pruefe("name2" in _txt158 and "name3" in _txt158 and "is not null then n.name2" in _txt158.replace("c.name2", "n.name2"),
+           f"{_sqlname}: NAME2/NAME3 nur bei Firmen")
+
 # 1.5.4: Alternate Name (NAME_E.XCOMPANY_NAME/XLAST_NAME/XFIRST_NAME) statt
 # des Namens ohne Umlaute — aber nur, wenn der Beleg DIESES Profil nennt.
 _ak = opera.alternativname_kopf({"customername": "MUELLER GMBH", "customerregistrationname": "MUELLER GMBH",
@@ -2519,6 +2551,30 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         opera.rechnung = lambda cfg, bill_no: json.loads(json.dumps(_ohne_adresse))
         pruefe("Positionen der Gutschrift" not in klient.get("/rechnung/1400003").text,
                "eine Rechnung bleibt, wie sie war")
+        # "Bezahlt über": die Marke aus dem Zahlungscode statt nur "Karte".
+        _mz = json.loads(json.dumps(_ohne_adresse))
+        _mz["zahlungen"] = [
+            {"datum": "2026-07-13", "code": "9404", "zahlart": "SumUp - Visa", "betrag": 60},
+            {"datum": "2026-07-13", "code": "9004", "zahlart": "Visa", "betrag": 40},
+            {"datum": "2026-07-13", "code": "9000", "zahlart": "Cash", "betrag": 20},
+            {"datum": "2026-07-13", "code": "9005", "zahlart": "MasterCard", "betrag": 0}]
+        opera.rechnung = lambda cfg, bill_no: json.loads(json.dumps(_mz))
+        opera.buchungsfirma = lambda bill_no: {"resv_name_id": 1, "karte": 100, "bar": 20,
+                                               "city_ledger": 0}
+        _bz = klient.get("/rechnung/1400003").text
+        pruefe("Visa (100.00), Bar (20.00)" in _bz and "Karte (100.00)" not in _bz
+               and "MasterCard" not in _bz,
+               "Bezahlt über: Marke statt 'Karte', gleiche Namen zusammengefasst, Null weggelassen")
+        opera.buchungsfirma = lambda bill_no: {"resv_name_id": 1, "karte": 0, "bar": 0,
+                                               "city_ledger": 250}
+        pruefe("City Ledger" in klient.get("/rechnung/1400003").text,
+               "Bezahlt über: City Ledger hat weiter Vorrang")
+        _mz["zahlungen"] = None
+        opera.buchungsfirma = lambda bill_no: {"resv_name_id": 1, "karte": 100, "city_ledger": 0}
+        pruefe("Karte (100.00)" in klient.get("/rechnung/1400003").text,
+               "Bezahlt über: ohne lesbare Zahlungen bleibt die OPERA-Kopfsumme 'Karte'")
+        opera.buchungsfirma = lambda bill_no: {}
+        opera.rechnung = lambda cfg, bill_no: json.loads(json.dumps(_ohne_adresse))
     finally:
         opera.rechnung, opera.empfaenger = _echt_r, _echt_e
         opera.profil, opera.pruefung, opera.buchungsfirma = _echt_pr, _echt_pf, _echt_bf

@@ -625,7 +625,15 @@ def profil(cfg: dict, bill_no: int) -> dict:
         "leitweg_typ": cfg["property"]["mitgliedschaftstyp_leitweg"],
         "erechnung_typ": cfg["property"].get("mitgliedschaftstyp_erechnung") or "-",
     })
-    return zeilen[0] if zeilen else {}
+    if not zeilen:
+        return {}
+    z = dict(zeilen[0])
+    if z.get("company"):
+        basis = z["company"]
+        firmenname_voll(z, "company")
+        if _vergleich(z.get("name")) == _vergleich(basis):
+            z["name"] = z["company"]
+    return z
 
 
 def suchen(cfg: dict, begriff: str) -> list[dict]:
@@ -755,7 +763,12 @@ def buchungsfirma(bill_no: int) -> dict:
     gehoert nicht in die Liste."""
     zeilen = db.abfrage(_sql("invoice_buchungsfirma.sql"), {"bill_no": bill_no, "resort": _resort(),
                                                            "folio_no": folio(None, bill_no)})
-    return zeilen[0] if zeilen else {}
+    if not zeilen:
+        return {}
+    z = dict(zeilen[0])
+    firmenname_voll(z, "firma_profil", "firma_name2", "firma_name3")
+    firmenname_voll(z, "reisebuero", "reisebuero_name2", "reisebuero_name3")
+    return z
 
 
 # BT-10 traegt eine Referenz, keinen Fliesstext. Die Norm setzt keine Grenze,
@@ -1620,6 +1633,31 @@ def alternativname_kopf(kopf: dict) -> dict:
     return kopf
 
 
+def namenszeilen(name, name2, name3) -> tuple[str, list[str]]:
+    """NAME2 und NAME3 eines Firmenprofils an den Firmennamen haengen, ohne
+    zu wiederholen, was schon darin steht. Gibt (Name, angehaengte Teile)."""
+    name, zusatz = _nur_text(name), []
+    if not name:
+        return name, zusatz
+    for roh in (name2, name3):
+        teil = _nur_text(roh)
+        if not teil or _vergleich(teil) in _vergleich(name):
+            continue
+        name = f"{name} {teil}"
+        zusatz.append(teil)
+    return name, zusatz
+
+
+def firmenname_voll(zeile: dict, feld: str, name2: str = "name2", name3: str = "name3") -> dict:
+    """Fuer Anzeigen ausserhalb der XRechnung (Detailseite,
+    Zahlungsanforderung): Zeile 2 und 3 an zeile[feld] haengen. Die Abfragen
+    liefern NAME2/NAME3 nur bei Firmenprofilen (COMPANY gefuellt), bei
+    Personen bleiben sie leer."""
+    if zeile and zeile.get(feld):
+        zeile[feld], _ = namenszeilen(zeile[feld], zeile.get(name2), zeile.get(name3))
+    return zeile
+
+
 def empfaengername(kopf: dict) -> dict:
     """BT-45 (Handelsname, cac:PartyName, kopf['customername']) und BT-44
     (rechtlicher Name, cac:PartyLegalEntity/RegistrationName,
@@ -1638,15 +1676,7 @@ def empfaengername(kopf: dict) -> dict:
     firma = _vergleich(kopf.get("kunde_company"))
     if not basis or not firma or firma not in _vergleich(basis):
         return kopf
-    name, zusatz = basis, []
-    for roh in (kopf.get("kunde_name2"), kopf.get("kunde_name3")):
-        teil = _nur_text(roh)
-        if not teil:
-            continue
-        if _vergleich(teil) in _vergleich(name):
-            continue
-        name = f"{name} {teil}"
-        zusatz.append(teil)
+    name, zusatz = namenszeilen(basis, kopf.get("kunde_name2"), kopf.get("kunde_name3"))
     if not zusatz:
         return kopf
     kopf["empfaengername_zusatz"] = zusatz

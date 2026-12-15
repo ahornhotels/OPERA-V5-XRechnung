@@ -115,7 +115,7 @@ def kunde(cfg: dict, name_id: int) -> dict:
                         {"name_id": int(name_id), "resort": p["resort"]})
     if not zeilen:
         raise LookupError(f"Profil {name_id} nicht gefunden.")
-    k = zeilen[0]
+    k = opera.firmenname_voll(dict(zeilen[0]), "name")
     mails: list[dict] = []
     for m in db.abfrage(opera._sql("profil_mails.sql", cfg),
                         {"name_id": int(name_id), "resort": p["resort"]}):

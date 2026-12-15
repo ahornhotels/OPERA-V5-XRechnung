@@ -14,6 +14,10 @@ SELECT n.name_id,
                 TRIM(TRIM(NVL(n.xlast_name, n."LAST")) || CASE WHEN NVL(n.xfirst_name, n."FIRST") IS NOT NULL
                                             THEN ', ' || NVL(n.xfirst_name, n."FIRST") END))   AS name,
        n.legal_company,
+       -- Zweite und dritte Namenszeile, nur bei Firmen (zahlungsanforderung.kunde
+       -- haengt sie an den Namen, wie in der XRechnung seit 1.5.0).
+       CASE WHEN NVL(n.xcompany_name, n.company) IS NOT NULL THEN n.name2 END AS name2,
+       CASE WHEN NVL(n.xcompany_name, n.company) IS NOT NULL THEN n.name3 END AS name3,
        a.address1,
        a.address2,
        a.zip_code,
