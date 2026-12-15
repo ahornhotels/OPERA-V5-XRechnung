@@ -453,7 +453,9 @@ def _mit_anzahlungscodes(sql: str, cfg: dict) -> str:
         return sql
     liste = ", ".join(f"'{x}'" for x in codes)
     return sql.replace(_ODER_CODES,
-                       " OR EXISTS (SELECT 1 FROM @SCHEMA@.financial_transactions t"
+                       # Das Schema hier selbst einsetzen: _sql() hat @SCHEMA@ schon
+                       # ersetzt, bevor dieser Text hineinkommt. Sonst ORA-00903.
+                       f" OR EXISTS (SELECT 1 FROM {_schema(cfg)}.financial_transactions t"
                        f" WHERE t.bill_no = f.bill_no AND t.resort = f.resort"
                        f" AND t.trx_code IN ({liste}))")
 
