@@ -15,7 +15,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 
-from . import pfade
+from . import m365, pfade
 
 log = logging.getLogger(__name__)
 
@@ -276,7 +276,19 @@ def senden(cfg: dict, *, an: str, bill_no: int, issuedate: str,
     empfaenger = [an] + bcc_liste
     art = (m.get("verschluesselung") or "starttls").lower()
     host, port = m["smtp_host"], int(m["smtp_port"])
-    if art not in ("ssl", "starttls") and m.get("benutzer"):
+    # Anmeldung: Passwort (wie bisher, auch ohne Eintrag) oder Microsoft 365
+    # mit OAuth. Das Token wird VOR dem Verbindungsaufbau geholt — scheitert
+    # es, ist noch nichts an den Mailserver gegangen.
+    anmeldung = m365.art(m)
+    if anmeldung not in m365.ARTEN:
+        raise MailFehler(f"Unbekannte Anmeldung „{anmeldung}“ unter Konfiguration → Mailversand.")
+    oauth_token = ""
+    if anmeldung == m365.OAUTH:
+        try:
+            oauth_token = m365.token(m)
+        except m365.AnmeldeFehler as e:
+            raise MailFehler(str(e)) from e
+    elif art not in ("ssl", "starttls") and m.get("benutzer"):
         # Benutzer und Passwort gingen sonst im Klartext ueber die Leitung.
         raise MailFehler("Anmeldung am Mailserver ohne Verschlüsselung wird nicht gemacht — "
                          "unter Konfiguration 'starttls' oder 'ssl' wählen.")
@@ -294,7 +306,22 @@ def senden(cfg: dict, *, an: str, bill_no: int, issuedate: str,
             if art == "starttls":
                 server.starttls(context=kontext)
                 server.ehlo()
-            if m.get("benutzer"):
+            if anmeldung == m365.OAUTH:
+                konto = m365.postfach(m)
+                try:
+                    server.auth("XOAUTH2", m365.xoauth2(konto, oauth_token),
+                                initial_response_ok=True)
+                except smtplib.SMTPAuthenticationError as e:
+                    m365.vergessen()
+                    antwort = e.smtp_error.decode(errors="replace") if isinstance(
+                        e.smtp_error, bytes) else str(e.smtp_error)
+                    raise MailFehler(
+                        f"Microsoft 365 hat die Anmeldung am Postfach {konto} abgelehnt "
+                        f"({e.smtp_code} {antwort}). Das Token war gültig; meist fehlt am "
+                        "Postfach die Berechtigung der Anwendung (Add-MailboxPermission), "
+                        "oder SMTP AUTH ist für das Postfach abgeschaltet "
+                        "(Set-CASMailbox -SmtpClientAuthenticationDisabled $false).") from e
+            elif m.get("benutzer"):
                 server.login(m["benutzer"], m.get("passwort") or "")
             abgelehnt = server.send_message(nachricht, from_addr=m["absender"], to_addrs=empfaenger)
     except ssl.SSLError as e:

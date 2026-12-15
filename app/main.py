@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import ablauf, auth, automatik, config, db, einstellungen, mailer, markdown, monatsbericht, opera, store, updater, validate, xml_build
+from . import ablauf, auth, automatik, config, db, einstellungen, m365, mailer, markdown, monatsbericht, opera, store, updater, validate, xml_build
 
 from . import pfade
 from . import oracle_client
@@ -1157,6 +1157,7 @@ async def konfiguration_speichern(request: Request):
     vorher_update = dict(cfg.get("update") or {})
     vorher_automatik = bool(cfg["automatik"].get("aktiv"))
     vorher_udf = cfg["property"].get("udf_leitweg") or ""
+    vorher_oauth_geheimnis = (cfg.get("mail") or {}).get("oauth_geheimnis") or ""
     ungueltig: list[str] = []
     # Felder, die ohne Inhalt wertlos sind: Ein leeres Feld laesst den
     # bisherigen Wert stehen, statt ihn zu loeschen. Guertel neben dem
@@ -1249,6 +1250,26 @@ async def konfiguration_speichern(request: Request):
         if "bericht.aktiv" in (formular.get("_schalter") or "") and "bericht.aktiv" not in formular:
             probe["bericht"]["aktiv"] = False
         ungueltig += monatsbericht.pruefen(probe)
+
+    # Anmeldung am Mailserver: Passwort oder Microsoft 365 (OAuth). Auf OAuth
+    # umgestellt wird nur, wenn die Einrichtung vollstaendig ist — sonst
+    # stuende der Versand nach dem Speichern still, und das erst beim
+    # naechsten Rechnungslauf sichtbar.
+    if "mail.anmeldung" in formular:
+        anmeldung = str(formular["mail.anmeldung"]).strip().lower()
+        if anmeldung not in m365.ARTEN:
+            ungueltig.append(f"Anmeldung am Mailserver: „{anmeldung}“ ist unbekannt")
+        else:
+            cfg["mail"]["anmeldung"] = anmeldung
+            for feld in ("oauth_mandant", "oauth_client_id"):
+                cfg["mail"][feld] = str(cfg["mail"].get(feld) or "").strip()
+            if anmeldung == m365.OAUTH:
+                probe = dict(cfg["mail"])
+                probe["oauth_geheimnis"] = probe.get("oauth_geheimnis") or vorher_oauth_geheimnis
+                fehler_oauth = m365.einstellungen_pruefen(probe)
+                if fehler_oauth:
+                    ungueltig.append("Microsoft 365 (OAuth): " + "; ".join(fehler_oauth))
+
     if ungueltig:
         return RedirectResponse("/konfiguration?meldung=NICHT GESPEICHERT — " + "; ".join(ungueltig),
                                 status_code=303)

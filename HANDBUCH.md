@@ -898,6 +898,82 @@ dem Kunden mitteilen.
 Sind die Positionen negativ **und** ist zugleich eine Anzahlung angerechnet,
 lässt sich das nicht sauber abbilden; die Vorprüfung hält den Beleg an.
 
+## Microsoft 365: Anmeldung mit OAuth
+
+Microsoft schaltet für Exchange Online die Anmeldung mit Benutzername und
+Passwort am Mailserver ab: standardmäßig ab Ende Dezember 2026 (ein Admin kann
+sie vorerst wieder einschalten), endgültig zu einem Termin, den Microsoft 2027
+bekanntgibt. Wer über `smtp.office365.com` versendet, stellt deshalb auf
+**OAuth** um. Wer über einen eigenen Mailserver oder eine Weiterleitung
+versendet, ist nicht betroffen und ändert nichts.
+
+**Ohne Umstellung bleibt alles, wie es ist.** Die Vorgabe ist „Benutzer und
+Passwort“; eine Aktualisierung ändert daran nichts.
+
+Versendet wird weiter per SMTP — mit denselben Blindkopien, derselben Liste
+erlaubter Empfänger und derselben Meldung, wenn der Server eine Adresse
+ablehnt. Nur die Anmeldung wechselt: Die Anwendung holt sich bei Microsoft ein
+Zugriffstoken (gültig etwa eine Stunde, wird gemerkt) und meldet sich damit am
+Postfach an.
+
+**Einrichten in Microsoft 365 (einmal, durch den Admin):**
+
+1. **Entra ID → App-Registrierungen → Neue Registrierung**, Name etwa
+   „OPERA XRechnung“, nur dieses Verzeichnis. Notieren: **Anwendungs-ID
+   (Client-ID)** und **Verzeichnis-ID (Mandanten-ID)**.
+2. **Zertifikate & Geheimnisse → Neuer geheimer Clientschlüssel.** Den
+   **Wert** notieren (nicht die ID) — er ist nur jetzt sichtbar. Das
+   Ablaufdatum in den Kalender eintragen: Danach scheitert der Versand.
+3. **API-Berechtigungen → Berechtigung hinzufügen → Von meiner Organisation
+   verwendete APIs → „Office 365 Exchange Online“ → Anwendungsberechtigungen →
+   `SMTP.SendAsApp`**, dann **Administratorzustimmung erteilen**.
+4. In der **Exchange Online PowerShell** die Anwendung als Dienstprinzipal
+   bekannt machen und ihr genau ein Postfach geben. Die Objekt-ID ist die der
+   **Unternehmensanwendung** (Entra ID → Unternehmensanwendungen), nicht die
+   der App-Registrierung:
+
+   ```powershell
+   Connect-ExchangeOnline
+   New-ServicePrincipal -AppId <Anwendungs-ID> -ObjectId <Objekt-ID der Unternehmensanwendung>
+   Add-MailboxPermission -Identity rechnung@ihr-hotel.de -User <Objekt-ID der Unternehmensanwendung> -AccessRights FullAccess
+   Set-CASMailbox -Identity rechnung@ihr-hotel.de -SmtpClientAuthenticationDisabled $false
+   ```
+
+   Die letzte Zeile ist nötig: Auch mit OAuth läuft der Versand über SMTP AUTH,
+   und das muss für dieses Postfach eingeschaltet sein. Die Anwendung darf
+   damit nur aus diesem einen Postfach senden.
+
+**Einrichten in der Anwendung:** Konfiguration → Mailversand:
+
+| Feld | Eintrag |
+|---|---|
+| SMTP-Server, Port, Verschlüsselung | `smtp.office365.com`, `587`, `starttls` |
+| Benutzer | das Postfach aus Schritt 4, z. B. `rechnung@ihr-hotel.de` |
+| Absender | dasselbe Postfach (eine andere Adresse braucht zusätzlich „Senden als“) |
+| Anmeldung am Mailserver | **Microsoft 365 (OAuth)** |
+| Mandant, Anwendungs-ID, Geheimnis | aus Schritt 1 und 2 |
+
+Speichern, dann **„Testmail senden“**. Die Seite speichert die Umstellung nur,
+wenn alle drei OAuth-Felder ausgefüllt und gültig aufgebaut sind — ein halb
+eingerichtetes OAuth legt den Versand also nicht still.
+
+**Netz:** Die Anwendung braucht ausgehend HTTPS (Port 443) zu
+`login.microsoftonline.com` und wie bisher Port 587 zu `smtp.office365.com`.
+
+**Wenn die Testmail scheitert**, sagt die Meldung, an welcher Stelle:
+
+| Meldung | Ursache |
+|---|---|
+| „… nicht vollständig eingerichtet …“ | ein Feld fehlt oder ist falsch aufgebaut |
+| „Microsoft 365 hat kein Token ausgestellt … AADSTS7000215“ | falsches Geheimnis — der Wert, nicht die ID |
+| „… AADSTS7000222“ | Geheimnis abgelaufen — neues anlegen und eintragen |
+| „… AADSTS700016“ / „AADSTS90002“ | Anwendungs-ID oder Mandant falsch |
+| „login.microsoftonline.com ist nicht erreichbar“ | Firewall oder Proxy lässt HTTPS dorthin nicht durch |
+| „Microsoft 365 hat die Anmeldung am Postfach … abgelehnt (535 …)“ | das Token ist gültig, aber Schritt 3 (Zustimmung) oder 4 fehlt, oder SMTP AUTH ist am Postfach aus |
+
+**Zurück** geht es jederzeit: Anmeldung wieder auf „Benutzer und Passwort“
+stellen und speichern. Benutzer und Passwort bleiben dafür gespeichert.
+
 ## Versandadresse aus OPERA-Feldern
 
 Welche Adresse eine Rechnung bekommt, lässt sich in OPERA festlegen, mit je einem
