@@ -1049,7 +1049,10 @@ def versenden(cfg: dict, form: dict, name_id: int, benutzer: str,
     """Baut die Zahlungsanforderung, legt sie ab und verschickt sie.
     mit_mail=False legt sie nur ab. Gibt 'gesendet', 'abgelegt' oder
     'testlauf' zusammen mit der Nummer zurueck; wirft bei jedem Hindernis,
-    ohne etwas zu hinterlassen — auch die Nummer ist dann wieder frei."""
+    ohne etwas zu hinterlassen — auch die Nummer ist dann wieder frei.
+    Ausnahme: Lehnt der Mailserver nur den Kunden ab und nimmt die
+    Blindkopie im Haus an, bleibt die Nummer vergeben (sie steht auf der
+    Kopie); die Anforderung ist dann abgelegt, und die Meldung sagt das."""
     if not ablauf._versand_sperre.acquire(timeout=2):
         raise ablauf.Beschaeftigt("Gerade wird eine Rechnung versendet (Automatiklauf). "
                                   "Bitte einen Moment warten und es erneut versuchen.")
@@ -1098,6 +1101,20 @@ def versenden(cfg: dict, form: dict, name_id: int, benutzer: str,
             kennung = mailer.senden(
                 cfg, an=an, bill_no=nummer, issuedate=datum(satz["datum"]),
                 xml=None, xml_name="", pdf=datei, vorlage=(betreff, text))
+        except mailer.KundeAbgelehnt as e:
+            # Der Kunde nicht, die Blindkopie im Haus schon — mit dieser
+            # Nummer. Nummer und Ablage bleiben, die Anforderung steht als
+            # abgelegt. Ein erneutes Senden hier zoege eine NEUE Nummer;
+            # deshalb sagt die Meldung, wie es weitergeht.
+            _setzen(nummer, status="abgelegt")
+            store.protokoll("zahlungsanforderung", f"Zahlungsanforderung {nummer}: Kunde {an} "
+                            f"abgelehnt, Blindkopie angekommen — Nummer bleibt vergeben: {e}",
+                            benutzer=benutzer, erfolg=False)
+            raise mailer.KundeAbgelehnt(
+                f"Zahlungsanforderung {nummer} ging NICHT an den Kunden: {e} Sie ist unter "
+                f"{nummer} abgelegt, die Nummer bleibt vergeben. Bitte die PDF aus der Ablage "
+                "an die richtige Adresse weiterleiten — hier erneut senden erzeugt eine neue "
+                "Nummer.") from e
         except mailer.MailFehler as e:
             # Nichts ging hinaus: Nummer und Ablage wieder frei.
             datei.unlink(missing_ok=True)

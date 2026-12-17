@@ -13,6 +13,127 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.6.1] – 2026-12-16
+
+Korrekturen an der Anmeldung mit Microsoft 365 (OAuth) und am Mailversand aus
+einem Code-Review. Wer bei „Benutzer und Passwort“ bleibt, versendet wie
+bisher; an der Einstellung ändert sich nichts. Anders sind dort nur die unten
+genannten Fehlerfälle: andere, genauere Meldungen, ein Betreff mit
+Zeilenumbruch wird bereinigt statt abgelehnt, eine Mail, bei der erst das
+Verabschieden scheitert, gilt als gesendet, und eine Zahlungsanforderung mit
+abgelehntem Kunden behält ihre Nummer.
+
+- **Geheimnis mit Leerzeichen am Rand:** Beim Kopieren aus dem Entra-Portal
+  rutschen leicht ein Leerzeichen oder ein Zeilenumbruch mit. Bisher lehnte
+  Microsoft das Geheimnis dann als falsch ab. Jetzt werden sie beim Speichern
+  und beim Abruf entfernt. Ein Feld nur aus Leerzeichen gilt als leer und
+  überschreibt das gespeicherte Geheimnis nicht mehr.
+- **Abgebrochene oder unlesbare Antwort von Microsoft:** Sie wird jetzt als
+  Versandfehler gemeldet. Bisher konnte die Rechnung mit dem Vermerk „Versand
+  begonnen, bitte prüfen“ stehen bleiben, obwohl nichts hinausgegangen war.
+- **Verschlüsselung:** Für OAuth gilt nur noch `starttls`. Microsoft 365
+  bietet kein SSL auf Port 465. Ein von Hand mit Leerzeichen eingetragenes
+  „ starttls “ wird bei OAuth als starttls genommen. Das Token geht nie
+  unverschlüsselt hinaus. Steht OAuth an, ist aber so nicht nutzbar (etwa mit
+  ssl), sagt das die Konfigurationsseite.
+- **Token nur an Microsoft 365:** Steht bei OAuth als SMTP-Server nicht
+  Microsoft 365 (etwa noch der alte Mailserver), wird nicht gespeichert und
+  nicht gesendet. Bisher ging das Token an diesen Server, der es eine Stunde
+  lang bei Microsoft hätte benutzen können.
+- **Abgelehnte Anmeldung:** Antwortet Microsoft 365 mit 504, weist die Meldung
+  auf das abgeschaltete SMTP AUTH (Organisation oder Postfach) hin. Eine
+  Antwort 503 gilt nicht mehr als angemeldet.
+- **Abgebrochene Anmeldung:** Trennt der Server die Verbindung während der
+  Anmeldung mit dem Token, oder ist das Token unbrauchbar, wird es verworfen
+  und der Versand als fehlgeschlagen gemeldet.
+- **Versandfehler statt „bitte prüfen“:** Ein Port, der keine Zahl ist, eine
+  PDF, die sich nicht lesen lässt, und ein Rechnername mit Umlaut melden jetzt
+  einen Versandfehler; ein Betreff mit Zeilenumbruch wird bereinigt. Bisher
+  blieb die Rechnung auf „Versand begonnen, bitte prüfen“ stehen, obwohl
+  nichts hinausgegangen war.
+- **Mailpasswort mit Umlauten oder §:** SMTP überträgt nur ASCII. Die Meldung
+  sagt das jetzt. Bisher kam je nach Server „SMTP-Fehler: (535/501 …)“ oder
+  (nur bei Servern mit AUTH PLAIN) gar kein Versandfehler. Ebenso bekommt eine
+  unlesbare Herausforderung des Servers bei der Anmeldung eine eigene Meldung.
+- **Zahlungsanforderung, Kunde abgelehnt, Blindkopie angekommen:** Nummer und
+  PDF bleiben, die Anforderung steht als abgelegt. Bisher wurde die Nummer
+  wieder frei, obwohl die Blindkopie im Haus sie schon trug. Die Meldung nennt
+  die Nummer und sagt, die PDF aus der Ablage an die richtige Adresse
+  weiterzuleiten.
+- **Meldungen:** Fehlt der SMTP-Server, sagt die Meldung das. Lassen sich die
+  Zertifikate des Rechners nicht laden, fehlt der Absender ganz (null) oder
+  läuft bei OAuth die Zeit mitten in der Anmeldung ab, kommt eine eigene
+  Meldung als Versandfehler. Läuft beim Passwort die Zeit ab, bleibt es bei
+  „SMTP-Fehler: …“ wie bisher. Ein TLS-Fehler, der nicht am Zertifikat liegt,
+  wird nicht mehr als „Zertifikat nicht vertrauenswürdig“ gemeldet.
+- **Konfigurationsseite:** Eine von Hand eingetragene unbekannte Anmeldung
+  bleibt beim Speichern stehen und wird rot gemeldet. Ebenso alles, womit
+  nichts versendet wird: Benutzer mit einer Verschlüsselung außer starttls oder
+  ssl, fehlender Server oder Port, Port keine Zahl, Verschlüsselung kein Text,
+  ein Absender oder Absendername, mit dem kein Mailkopf entsteht. Die Seite
+  prüft dafür genau wie der Versand. Als Warnung erscheinen ein leerer
+  Absender und ein von Hand eingetragener unbekannter Wert für die
+  Verschlüsselung ohne Benutzer — dann gehen die Rechnungen ohne Absender bzw.
+  unverschlüsselt hinaus, wie schon bisher. Ein von Hand eingetragener
+  Nicht-Text als Verschlüsselung (true, 1) wird beim Versand abgelehnt; bisher
+  brach der Versand daran ohne Versandfehler ab.
+- **Steuerzeichen in Absender, Absendername, Empfänger und Blindkopie:**
+  Ein ASCII-Steuerzeichen (etwa ein Zeilenumbruch, auch am Ende), das roh im
+  geschriebenen Mailkopf oder im SMTP-Befehl stünde, wird nicht mehr
+  versendet; Absender und Absendername meldet die Konfigurationsseite rot.
+  Bisher ging die Mail mit kaputtem Kopf hinaus oder scheiterte erst nach der
+  Anmeldung. Was in 1.6.0 sauber kodiert hinausging (etwa ein Name mit Umlaut),
+  geht weiter; ein Absendername mit einem ASCII-Steuerzeichen wird aber immer
+  abgelehnt. Geht die Mail an eine Adresse mit Umlauten (SMTPUTF8), prüft der
+  Versand zusätzlich Unicode-Steuerzeichen im Namen. Die Konfigurationsseite
+  meldet das rot, wenn die allgemeine Blindkopie Umlaute hat (dann betrifft es
+  jede Mail), sonst als Warnung. Andere Steuerzeichen im Betreff werden wie
+  Zeilenumbrüche behandelt (zu einem Leerzeichen zusammengefasst). Vor dem
+  Versand wird zuletzt die ganze Mail so geschrieben, wie sie hinausginge, und
+  jede Kopfzeile der Mail und ihrer Teile geprüft — der Wert nach dem
+  Dekodieren und die geschriebene Zeile. Ergäbe ein kodiertes Textstück aus
+  einem OPERA-Feld (=?utf-8?q?…?=) einen Zeilenumbruch oder ein Steuerzeichen,
+  und damit womöglich eine eingeschleuste Kopfzeile, wird nicht versendet. Eine
+  Absender-, Empfänger- oder Blindkopie-Adresse mit einem kodierten Textstück
+  wird von vornherein abgelehnt — das ist nie eine echte Mailadresse. Andere
+  unsichtbare Zeichen in Empfänger oder Blindkopie (etwa ein Leerzeichen ohne
+  Breite, U+200B) prüft weiterhin erst der Mailserver. Eine Absenderadresse mit
+  Zeichen außer ASCII scheiterte schon bisher; die Meldung sagt jetzt, warum.
+  Leerraum am Rand der Absenderadresse (auch ein Zeilenumbruch oder ein
+  geschütztes Leerzeichen am Ende) wird entfernt; Kopf und MAIL FROM tragen
+  dann die saubere Adresse. Ein Absender ohne Domain (`rechnung` hinter einem
+  Relay) geht wie bisher. Einer nur aus Leerraum (Leerzeichen, Tabulator,
+  Zeilenumbruch) gilt als leer: Die Mail geht mit leerem Absender
+  (`MAIL FROM:<>`), und die Konfigurationsseite warnt. Bisher ging dabei je
+  nach Zeichen ein ungültiger Absender an den Server. Abgelehnt werden einer
+  ohne Mailadresse (`<>`, `(x)`) und einer mit mehreren Adressen.
+- **Adressen, bei denen Kopf, Umschlag und Eintrag auseinanderlaufen:** Eine
+  Mail geht nur, wenn sie im SMTP-Umschlag (MAIL FROM/RCPT TO) an genau die
+  eingetragene Adresse geht und beim Empfänger und Absender im geschriebenen
+  Kopf dieselbe Adresse steht wie im Umschlag. Abgelehnt werden damit etwa
+  eine halb geschlossene eckige Klammer beim Empfänger (`a@[b.de`; bisher
+  brach Python bis 3.13 ab, ab 3.14 stand im Kopf eine andere Adresse) und die
+  Gruppenschreibweise `fremd:kunde@firma.de`, die an `kunde@firma.de` gegangen
+  wäre, an der Liste erlaubter Empfänger vorbei. Bei der Blindkopie zählt nur
+  der Umschlag (der Bcc-Kopf geht nicht mit hinaus). Die Prüfung der Adressen
+  selbst ist wie in 1.6.0; `archiv@[10.0.0.5]` geht wie bisher. Ein
+  OPERA-Mailfeld, das so nicht versendet würde, geht in die Sichtprüfung.
+  Fehlerhafte Blindkopien meldet auch die Konfigurationsseite (die
+  City-Ledger-Kopie als Warnung).
+- **Zugestellt, aber als Fehler gemeldet:** Hat der Mailserver die Mail
+  angenommen und antwortet erst beim Verabschieden falsch, gilt sie jetzt als
+  gesendet. Bisher hieß es „Versand fehlgeschlagen“, und ein erneuter Versuch
+  (bei einem Storno besonders misslich) schickte sie ein zweites Mal.
+- **Token-Laufzeit:** Eine unsinnige Laufzeit in der Antwort (unendlich,
+  negativ) verwirft das Token nicht mehr.
+- **Anzeige:** Eine von Hand mit Leerzeichen oder Großbuchstaben eingetragene
+  Anmeldung oder Verschlüsselung wird auf der Konfigurationsseite richtig
+  angezeigt, ein unbekannter Wert bleibt beim Speichern stehen. Bisher schrieb
+  das nächste Speichern stillschweigend „passwort“ bzw. „starttls“ zurück.
+- **Handbuch:** Beim Rückweg auf „Benutzer und Passwort“ bleibt nur das
+  Passwort gespeichert. War der alte Anmeldename ein anderer als die
+  Postfachadresse, muss er wieder eingetragen werden.
+
 ## [1.6.0] – 2026-12-15
 
 **Microsoft 365: Anmeldung am Mailserver mit OAuth statt Passwort**

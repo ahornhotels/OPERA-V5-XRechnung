@@ -954,8 +954,10 @@ Postfach an.
 | Mandant, Anwendungs-ID, Geheimnis | aus Schritt 1 und 2 |
 
 Speichern, dann **„Testmail senden“**. Die Seite speichert die Umstellung nur,
-wenn alle drei OAuth-Felder ausgefüllt und gültig aufgebaut sind — ein halb
-eingerichtetes OAuth legt den Versand also nicht still.
+wenn alle drei OAuth-Felder ausgefüllt und gültig aufgebaut sind und als Server
+`smtp.office365.com` mit starttls eingetragen ist — ein halb eingerichtetes
+OAuth legt den Versand also nicht still. Das Token geht nur an Microsoft 365,
+nie an einen anderen Mailserver.
 
 **Netz:** Die Anwendung braucht ausgehend HTTPS (Port 443) zu
 `login.microsoftonline.com` und wie bisher Port 587 zu `smtp.office365.com`.
@@ -970,9 +972,13 @@ eingerichtetes OAuth legt den Versand also nicht still.
 | „… AADSTS700016“ / „AADSTS90002“ | Anwendungs-ID oder Mandant falsch |
 | „login.microsoftonline.com ist nicht erreichbar“ | Firewall oder Proxy lässt HTTPS dorthin nicht durch |
 | „Microsoft 365 hat die Anmeldung am Postfach … abgelehnt (535 …)“ | das Token ist gültig, aber Schritt 3 (Zustimmung) oder 4 fehlt, oder SMTP AUTH ist am Postfach aus |
+| „SMTP-Server … ist nicht Microsoft 365“ | als SMTP-Server steht nicht `smtp.office365.com`, oft noch der alte Mailserver. Das Token geht nur an Microsoft 365, sonst könnte der fremde Server es benutzen |
+| „Microsoft 365 nimmt die Anmeldung mit OAuth nicht an (504 …)“ | SMTP AUTH ist für die Organisation oder das Postfach abgeschaltet |
 
 **Zurück** geht es jederzeit: Anmeldung wieder auf „Benutzer und Passwort“
-stellen und speichern. Benutzer und Passwort bleiben dafür gespeichert.
+stellen und speichern. Das Passwort bleibt dafür gespeichert. Der Benutzer
+steht aber auf der Postfachadresse, die für OAuth eingetragen wurde — war der
+alte Anmeldename ein anderer, ihn wieder eintragen.
 
 ## Versandadresse aus OPERA-Feldern
 

@@ -190,22 +190,45 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
     <label>Port{{ tipp('mail.smtp_port') }}<input name="mail.smtp_port" value="{{ cfg.mail.smtp_port }}"></label>
     <label>Verschlüsselung
       {{ tipp('mail.verschluesselung') }}<select name="mail.verschluesselung">
+        {# Wie mailer.senden: beim Passwort-Versand ohne trim (" starttls " wirkt
+           dort wie "keine" und soll nicht als starttls erscheinen), bei OAuth mit. #}
+        {% set vs = ((cfg.mail.verschluesselung or 'starttls')|lower|trim)
+                    if ((cfg.mail.anmeldung or '')|trim|lower == 'oauth_m365')
+                    else ((cfg.mail.verschluesselung or 'starttls')|lower) %}
         {% for v in ['starttls','ssl','keine'] %}
-        <option value="{{ v }}" {{ 'selected' if cfg.mail.verschluesselung == v }}>{{ v }}</option>
+        <option value="{{ v }}" {{ 'selected' if vs == v }}>{{ v }}</option>
         {% endfor %}
+        {% if vs not in ['starttls','ssl','keine'] %}
+        {# Von Hand eingetragen und unbekannt: so stehen lassen, wie er ist.
+           Sonst schriebe das naechste Speichern stillschweigend starttls. #}
+        <option value="{{ cfg.mail.verschluesselung }}" selected>{{ cfg.mail.verschluesselung }} (unbekannt)</option>
+        {% endif %}
       </select></label>
     <label>Benutzer{{ tipp('mail.benutzer') }}<input name="mail.benutzer" value="{{ cfg.mail.benutzer }}"></label>
     <label>Passwort <span class="klein">({{ cfg.mail.passwort or 'nicht gesetzt' }})</span>
       {{ tipp('mail.passwort') }}<input name="mail.passwort" type="password" placeholder="unverändert lassen"></label>
-    {% set anmeldung = (cfg.mail.anmeldung or 'passwort')|lower %}
+    {% set anmeldung = (cfg.mail.anmeldung or 'passwort')|trim|lower %}
     <label>Anmeldung am Mailserver{{ tipp('mail.anmeldung') }}<select name="mail.anmeldung">
         <option value="passwort" {{ 'selected' if anmeldung == 'passwort' }}>Benutzer und Passwort</option>
         <option value="oauth_m365" {{ 'selected' if anmeldung == 'oauth_m365' }}>Microsoft 365 (OAuth)</option>
+        {% if anmeldung not in ['passwort', 'oauth_m365'] %}
+        {# Von Hand eingetragen und unbekannt: anzeigen statt stillschweigend
+           beim naechsten Speichern durch "passwort" ersetzen. #}
+        <option value="{{ cfg.mail.anmeldung }}" selected>{{ cfg.mail.anmeldung }} (unbekannt — so wird nichts versendet)</option>
+        {% endif %}
       </select>
       <span class="klein">Microsoft schaltet die Anmeldung mit Passwort für Exchange Online ab.
       Mit „Microsoft 365 (OAuth)“ gilt das Passwort oben nicht mehr; der Benutzer ist dann das
       Postfach, aus dem gesendet wird. Server <code>smtp.office365.com</code>, Port 587, starttls.
-      Gespeichert wird nur, wenn die drei Felder darunter vollständig sind.</span></label>
+      Gespeichert wird nur, wenn die drei Felder darunter vollständig sind und als Server
+      Microsoft 365 (<code>smtp.office365.com</code>) mit starttls eingetragen ist.</span></label>
+    {% if versand_hindernisse %}
+    <p class="fehler">Mit diesen Einstellungen wird nichts versendet:
+      {{ versand_hindernisse|join('; ') }}.</p>
+    {% endif %}
+    {% for w in versand_warnungen or [] %}
+    <p class="fehler">{{ w }}</p>
+    {% endfor %}
     <label>Mandant (Verzeichnis-ID) <span class="klein">— nur für Microsoft 365 (OAuth)</span>
       {{ tipp('mail.oauth_mandant') }}<input name="mail.oauth_mandant" value="{{ cfg.mail.oauth_mandant or '' }}"
         placeholder="z. B. 12345678-abcd-… oder ihr-hotel.onmicrosoft.com"></label>

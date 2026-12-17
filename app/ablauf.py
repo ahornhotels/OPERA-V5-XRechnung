@@ -761,7 +761,9 @@ def versandadresse(cfg: dict, bill_no: int, name_id) -> tuple[str | None, str | 
         wert = (wert or "").strip()
         if not wert:
             continue
-        if mailer.adresse_gueltig(wert):
+        # Dieselbe Pruefung wie beim Versand: Was senden() ablehnen wuerde,
+        # gehoert in die Sichtpruefung, nicht in einen Versandfehler.
+        if mailer.adresse_verwendbar(wert):
             return wert, f"Mailfeld {herkunft}"
         # Ein gefuelltes, aber unbrauchbares Feld ist eine Aussage des Hauses —
         # es wird nicht still uebergangen zugunsten des naechsten.
@@ -823,7 +825,7 @@ def empfaenger_kandidaten(bill_no: int, roh: bool = False) -> list[dict] | None:
     # vorzubelegen, ergaebe einen Versand, den der Mailer verweigert, oder
     # einen, der an die falsche Haelfte geht.
     return adressen if roh else [a for a in adressen
-                                 if mailer.adresse_gueltig(a.get("email") or "")]
+                                 if mailer.adresse_verwendbar((a.get("email") or "").strip())]
 
 
 def empfaenger_vorschlag(bill_no: int) -> str | None:
