@@ -1105,7 +1105,7 @@ def update_pruefen(request: Request):
                    f"{p.get('betreff','')} (aktuell: {p.get('aktuell')})")
     else:
         meldung = p.get("text", "Keine Aussage möglich")
-    return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+    return _zur_konfiguration(str(meldung))
 
 
 @app.post("/update/anwenden")
@@ -1114,7 +1114,7 @@ def update_anwenden(request: Request):
         return RedirectResponse("/konfiguration?meldung=Keine Berechtigung", status_code=303)
     meldung = updater.anwenden(config.laden(), benutzer=request.state.benutzer)
     if not updater.neustart_noetig(meldung):
-        return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+        return _zur_konfiguration(str(meldung))
     # Nach dem Einspielen SOFORT neu starten. Vorher stand nur "Der Dienst muss
     # neu starten" in der Meldung — und die Weiterleitung auf /konfiguration
     # endete mit "Internal Server Error": Der laufende Prozess hatte noch den
@@ -1256,6 +1256,21 @@ SCHALTER = (("datenbank", "thick_mode"), ("mail", "aktiv"),
             ("property", "alternativname"), ("property", "kaeufer_handelsname"))
 
 
+def _zur_konfiguration(meldung: str) -> RedirectResponse:
+    """Zurueck zur Konfiguration mit einer Meldung. Die Zeichen, die
+    RedirectResponse durchlaesst und die den Wert im Query zerlegen
+    (% & # +), werden kodiert — "HRB 1 #B", "10.0.0.0/8 # Buero" oder eine
+    Testmail an "buchhaltung+xr@..." kamen sonst verstuemmelt an. Der Rest
+    bleibt wie bisher."""
+    for z, k in (("%", "%25"), ("&", "%26"), ("#", "%23"), ("+", "%2B")):
+        meldung = meldung.replace(z, k)
+    return RedirectResponse("/konfiguration?meldung=" + meldung, status_code=303)
+
+
+def _nicht_gespeichert(text: str) -> RedirectResponse:
+    return _zur_konfiguration("NICHT GESPEICHERT — " + text)
+
+
 @app.post("/konfiguration")
 async def konfiguration_speichern(request: Request):
     if not _darf_verwalten(request):
@@ -1351,6 +1366,21 @@ async def konfiguration_speichern(request: Request):
         fehler_vorlage = opera.vorlage_pruefen(cfg["property"]["buyerreference_vorlage"])
         if fehler_vorlage:
             ungueltig.append(f"Vorlage für BT-10: {fehler_vorlage}")
+    # BT-30/BT-33: nur von Hand; beim Speichern pruefen und vereinheitlichen.
+    if "property.handelsregister" in formular:
+        _hr = " ".join(str(formular["property.handelsregister"]).split())
+        _hr_fehler = xml_build.registernummer_pruefen(_hr)
+        if _hr_fehler:
+            ungueltig.append(f"Registernummer (BT-30): {_hr_fehler}")
+        else:
+            cfg["property"]["handelsregister"] = xml_build.registernummer_normal(_hr)
+    if "property.rechtliche_angaben" in formular:
+        _ra = str(formular["property.rechtliche_angaben"])
+        _ra_fehler = xml_build.rechtliche_angaben_pruefen(_ra)
+        if _ra_fehler:
+            ungueltig.append(f"Rechtliche Angaben (BT-33): {_ra_fehler}")
+        else:
+            cfg["property"]["rechtliche_angaben"] = _ra.strip()
     if (cfg["property"].get("udf_mail_profil") and
             cfg["property"].get("udf_mail_profil") == cfg["property"].get("udf_leitweg")):
         ungueltig.append("Mailfeld am Profil und Leitweg-Feld dürfen nicht dasselbe Feld sein")
@@ -1393,26 +1423,23 @@ async def konfiguration_speichern(request: Request):
                     ungueltig.append("Microsoft 365 (OAuth): " + "; ".join(fehler_oauth))
 
     if ungueltig:
-        return RedirectResponse("/konfiguration?meldung=NICHT GESPEICHERT — " + "; ".join(ungueltig),
-                                status_code=303)
-    # Erlaubte Netze: jeder Eintrag muss ein Netz sein, und das Netz, aus dem
-    # gerade gespeichert wird, muss darin liegen. Ein Tippfehler sperrte sonst
-    # alle aus — auch den, der ihn gemacht hat.
+        return _nicht_gespeichert("; ".join(ungueltig))
+    # Erlaubte Netze: jeder Eintrag muss ein Netz sein. Ob das Netz, aus dem
+    # gerade gespeichert wird, darin liegt, prueft dieser Zweig erst weiter
+    # unten nach den Schaltern (Netzfilter an/aus steht erst dann fest).
     netze = cfg["server"].get("erlaubte_netze") or []
     for netz in netze:
         try:
             ipaddress.ip_network(netz, strict=False)
         except ValueError:
-            return RedirectResponse(f"/konfiguration?meldung=NICHT GESPEICHERT — „{netz}“ ist "
-                                    "kein gültiges Netz (z. B. 10.0.0.0/8)", status_code=303)
+            return _nicht_gespeichert(f"„{netz}“ ist kein gültiges Netz (z. B. 10.0.0.0/8)")
 
     # Eine unbekannte XRechnung-Version wird nicht gespeichert: Ab dem naechsten
     # Lauf liesse sich sonst keine einzige Rechnung mehr erzeugen.
     try:
         xml_build.version_aus(cfg)
     except xml_build.XmlFehler as e:
-        return RedirectResponse(f"/konfiguration?meldung=NICHT GESPEICHERT — {e}",
-                                status_code=303)
+        return _nicht_gespeichert(str(e))
 
     gezeigt = {s.strip() for s in (formular.get("_schalter") or "").split(",") if s.strip()}
     for sektion, feld in SCHALTER:
@@ -1427,9 +1454,8 @@ async def konfiguration_speichern(request: Request):
     # Netze geprueft (oben), damit sie beim Wiedereinschalten traegt.
     ip = request.client.host if request.client else ""
     if not auth.zugang_aus_netz(ip, cfg["server"]):
-        return RedirectResponse(f"/konfiguration?meldung=NICHT GESPEICHERT — Ihre Adresse {ip} "
-                                "läge außerhalb der erlaubten Netze; Sie hätten sich ausgesperrt",
-                                status_code=303)
+        return _nicht_gespeichert(f"Ihre Adresse {ip} läge außerhalb der erlaubten Netze; "
+                                  "Sie hätten sich ausgesperrt")
 
     # ERST NACH dem Auswerten der Schalter: Ein nicht angehakter Schalter kommt
     # gar nicht im Formular an; davor stand hier noch der alte Wert, und die
@@ -1437,18 +1463,15 @@ async def konfiguration_speichern(request: Request):
     # Pflicht ohne eingeschaltete Validierung sperrt jede Rechnung — und zwar
     # dauerhaft und ohne dass die Seite es sagt.
     if cfg["validierung"].get("pflicht") and not cfg["validierung"].get("aktiv"):
-        return RedirectResponse("/konfiguration?meldung=NICHT GESPEICHERT — „Pflicht“ ohne "
-                                "eingeschaltete Validierung würde jeden Versand sperren. Entweder "
-                                "die Validierung einschalten oder die Pflicht abwählen.",
-                                status_code=303)
+        return _nicht_gespeichert("„Pflicht“ ohne eingeschaltete Validierung würde jeden Versand "
+                                  "sperren. Entweder die Validierung einschalten oder die Pflicht abwählen.")
 
     try:
         config.speichern(cfg)
     except config.KonfigFehler as e:
         store.protokoll("konfiguration", f"nicht gespeichert: {e}",
                         benutzer=request.state.benutzer, erfolg=False)
-        return RedirectResponse(f"/konfiguration?meldung=NICHT GESPEICHERT — {e}",
-                                status_code=303)
+        return _nicht_gespeichert(str(e))
     store.protokoll("konfiguration", "geaendert", benutzer=request.state.benutzer)
     # Das Oeffnen fuer alle Netze ist eine Sicherheitsentscheidung — wer sie
     # wann getroffen hat, soll sich nachlesen lassen.
@@ -1492,8 +1515,7 @@ async def konfiguration_speichern(request: Request):
     if warnung:
         store.protokoll("konfiguration", warnung,
                         benutzer=request.state.benutzer, erfolg=False)
-        return RedirectResponse(f"/konfiguration?meldung=Gespeichert — ACHTUNG: {warnung}",
-                                status_code=303)
+        return _zur_konfiguration(f"Gespeichert — ACHTUNG: {warnung}")
     return RedirectResponse("/konfiguration?meldung=Gespeichert", status_code=303)
 
 
@@ -1503,7 +1525,7 @@ def update_zuruecksetzen(request: Request, freigabe: str = Form("")):
     if not _darf_verwalten(request):
         return RedirectResponse("/konfiguration?meldung=Keine Berechtigung", status_code=303)
     meldung = updater.zuruecksetzen(freigabe.strip(), benutzer=request.state.benutzer)
-    return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+    return _zur_konfiguration(str(meldung))
 
 
 @app.get("/einrichtung/leitweg", response_class=HTMLResponse)
@@ -1613,7 +1635,7 @@ def dbtest(request: Request):
         if oracle_client.ist_dpy3015(str(e)):
             meldung += (" — Die Datenbank nutzt ein altes Passwortverfahren. Abhilfe: unten "
                         "„Oracle-Client einrichten“ drücken.")
-    return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+    return _zur_konfiguration(str(meldung))
 
 
 @app.post("/konfiguration/oracle_client")
@@ -1635,14 +1657,13 @@ def oracle_client_einrichten(request: Request):
     if not ordner:
         store.protokoll("konfiguration", "Oracle-Client nicht eingerichtet: " + verlauf,
                         benutzer=request.state.benutzer, erfolg=False)
-        return RedirectResponse("/konfiguration?meldung=Oracle-Client nicht eingerichtet: "
-                                + verlauf, status_code=303)
+        return _zur_konfiguration("Oracle-Client nicht eingerichtet: " + verlauf)
     cfg.setdefault("datenbank", {})["thick_mode"] = True
     cfg["datenbank"]["oracle_client_pfad"] = str(ordner)
     try:
         config.speichern(cfg)
     except config.KonfigFehler as e:
-        return RedirectResponse(f"/konfiguration?meldung=Fehler: {e}", status_code=303)
+        return _zur_konfiguration(f"Fehler: {e}")
     store.protokoll("konfiguration", f"Oracle-Client eingerichtet, Thick-Modus mit {ordner}: "
                     + verlauf, benutzer=request.state.benutzer)
     store.protokoll("neustart", "nach Einrichten des Oracle-Clients ausgelöst",
@@ -1830,7 +1851,7 @@ def mailtest(request: Request, an: str = Form(...)):
             meldung = f"Testmail an {an} verschickt (BCC inbegriffen)"
     except Exception as e:
         meldung = f"Fehler: {e}"
-    return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+    return _zur_konfiguration(str(meldung))
 
 
 # ------------------------------------------------------------ Monatsbericht
@@ -1862,7 +1883,7 @@ def bericht_senden(request: Request, an: str = Form("")):
                    + (" (Probe — der regulaere Bericht geht trotzdem)" if ziel else ""))
     except Exception as e:
         meldung = f"Fehler: {e}"
-    return RedirectResponse(f"/konfiguration?meldung={meldung}", status_code=303)
+    return _zur_konfiguration(str(meldung))
 
 
 # --------------------------------------------------------------------- Hilfe

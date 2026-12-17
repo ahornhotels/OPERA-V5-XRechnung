@@ -29,6 +29,37 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.7.0] – 2026-12-17
+
+### Neu: Registernummer (BT-30) und rechtliche Angaben (BT-33) des Hauses
+
+- Zwei neue Felder unter **Konfiguration → Haus**, nur von Hand zu füllen.
+  Aus OPERA wird dafür nichts gelesen.
+- **Registernummer (BT-30)** geht als `cac:PartyLegalEntity/cbc:CompanyID`
+  des Verkäufers in die XRechnung. Erlaubt ist nur Registerart und Nummer
+  (`HRA`, `HRB`, `GnR`, `GsR`, `PR`, `VR`, wahlweise mit Buchstabenzusatz
+  des Gerichts, etwa `HRB 12345 B`). Anderes wird beim Speichern abgelehnt;
+  `HRB12345` wird zu `HRB 12345`. EN 16931 und KoSIT schreiben für BT-30
+  kein Format vor — die Prüfung verhindert, dass dort versehentlich die
+  USt-IdNr. oder ein Satz steht.
+- **Rechtliche Angaben (BT-33)** gehen als `cbc:CompanyLegalForm`. Eine
+  Zeile, höchstens 500 Zeichen, ohne Zeilenumbruch und Steuerzeichen.
+- Hilfetexte auf der Seite, in `docs/15_EINSTELLUNGEN.md` und im Handbuch
+  nennen die Pflichtangaben für Geschäftsbriefe je Rechtsform: § 37a HGB
+  (e. K.), § 125 und § 177a HGB (OHG, KG, GmbH & Co. KG), § 35a GmbHG
+  (GmbH, UG), § 80 AktG (AG).
+- Bleiben beide Felder leer, ist die XRechnung unverändert wie in 1.6.
+- Hilfetexte nennen auch eG (§ 25a GenG) und Partnerschaft (§ 7 Abs. 5
+  PartGG), bei GmbH & Co. KG alle Angaben der Komplementärin, und weisen
+  darauf hin, dass die volle Firma in BT-33 gehört, wenn in OPERA kein
+  Legal Owner am Resort steht; bei GmbH & Co. KG gehört die Registernummer
+  der Komplementärin in BT-33. `GenR` wird als `GnR` angenommen.
+- Meldungen „NICHT GESPEICHERT“ kommen auch mit `#`, `&`, `%` oder `+` in
+  der Eingabe vollständig an — alle Meldungen der Konfigurationsseite, auch
+  „Testmail an buchhaltung+xr@…“ und Fehlertexte von Datenbank und Mailserver.
+- Steht in `app.json` von Hand ein ungültiger Wert, hält die Vorprüfung die
+  Rechnung mit einer Meldung an, statt sie zu verschicken.
+
 ## [1.6.1] – 2026-12-16
 
 Korrekturen an der Anmeldung mit Microsoft 365 (OAuth) und am Mailversand aus

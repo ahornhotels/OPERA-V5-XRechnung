@@ -6,6 +6,7 @@ negative Positionen als Abschlag (BR-27, BR-S-01)."""
 from __future__ import annotations
 import logging
 import re
+import unicodedata
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
@@ -47,6 +48,63 @@ _XML_VERBOTEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _env = Environment(loader=FileSystemLoader(str(TEMPLATES)),
                    autoescape=True, finalize=_leer_statt_none,
                    trim_blocks=True, lstrip_blocks=True)
+
+
+# --- BT-30 / BT-33: Registereintrag und rechtliche Angaben des Hauses ------
+# Beide werden nur von Hand in der Konfiguration eingetragen, nie aus OPERA
+# gelesen. Leer: Das Element fehlt in der XRechnung (beide sind optional).
+#
+# BT-30 (cac:PartyLegalEntity/cbc:CompanyID): EN 16931 und KoSIT lassen dort
+# jeden Text zu — es gibt keine Formatregel. Damit nicht versehentlich die
+# USt-IdNr. oder ein Satz dort landet, gilt der Aufbau der deutschen Register:
+# Registerart, Nummer, wahlweise ein Buchstabenzusatz des Gerichts.
+REGISTERARTEN = {"HRA": "Handelsregister Abteilung A (Einzelkaufleute, OHG, KG)",
+                 "HRB": "Handelsregister Abteilung B (GmbH, UG, AG, KGaA)",
+                 "GnR": "Genossenschaftsregister",
+                 "GsR": "Gesellschaftsregister (eingetragene GbR)",
+                 "PR": "Partnerschaftsregister",
+                 "VR": "Vereinsregister"}
+_REGISTERNUMMER = re.compile(r"(HRA|HRB|GnR|GenR|GsR|PR|VR) ?([1-9][0-9]{0,6})(?: ?([A-Z]{1,3}))?")
+BT33_LAENGE = 500
+
+
+def registernummer_normal(wert) -> str:
+    """Einheitliche Schreibweise 'Registerart Nummer [Zusatz]': 'HRB12345' wird
+    'HRB 12345', mehrfacher Leerraum wird ein Leerzeichen. Ungueltiges bleibt
+    bis auf den Leerraum, wie es ist — die Pruefung meldet es."""
+    text = " ".join(str(wert or "").split())
+    treffer = _REGISTERNUMMER.fullmatch(text)
+    if not treffer:
+        return text
+    art, nummer, zusatz = treffer.groups()
+    art = "GnR" if art == "GenR" else art     # beide Schreibweisen sind ueblich
+    return f"{art} {nummer}" + (f" {zusatz}" if zusatz else "")
+
+
+def registernummer_pruefen(wert) -> str:
+    """Leerer Text: in Ordnung (BT-30 entfaellt). Sonst die Fehlermeldung."""
+    text = " ".join(str(wert or "").split())
+    if not text:
+        return ""
+    if _REGISTERNUMMER.fullmatch(text):
+        return ""
+    return (f"„{text}“ ist keine Registernummer. Erwartet: Registerart und Nummer, etwa "
+            "„HRB 12345“ oder „HRA 1234 B“ (Registerarten: " + ", ".join(REGISTERARTEN) +
+            ", GnR auch als GenR). Das Registergericht gehört in die rechtlichen Angaben (BT-33).")
+
+
+def rechtliche_angaben_pruefen(wert) -> str:
+    """BT-33: eine Zeile Text, ohne Steuerzeichen, hoechstens BT33_LAENGE Zeichen."""
+    text = str(wert or "")
+    if not text.strip():
+        return ""
+    if any(unicodedata.category(z) == "Cs" for z in text) or "\ufffe" in text or "\uffff" in text:
+        return "Die rechtlichen Angaben enthalten ungültige Unicode-Zeichen — der Wert steht so von Hand in app.json und muss dort korrigiert werden."
+    if _XML_VERBOTEN.search(text) or any(unicodedata.category(z) in ("Cc", "Zl", "Zp") for z in text):
+        return "Die rechtlichen Angaben dürfen keine Zeilenumbrüche oder Steuerzeichen enthalten — Angaben mit „; “ trennen."
+    if len(text.strip()) > BT33_LAENGE:
+        return f"Die rechtlichen Angaben sind länger als {BT33_LAENGE} Zeichen ({len(text.strip())})."
+    return ""
 
 
 def _fmt(wert) -> str:
@@ -718,6 +776,14 @@ def pruefsummen(rechnung: dict) -> list[str]:
                       "(PEPPOL-EN16931-R010) — Empfaenger auswaehlen")
     if not kopf.get("suppliercompanyid"):
         fehler.append("BT-31: USt-IdNr. des Hauses fehlt (Konfiguration)")
+    # BT-30/BT-33: optional; von Hand in app.json falsch eingetragen, wird hier
+    # angehalten, statt eine Rechnung mit Unsinn darin zu verschicken.
+    _bt30 = registernummer_pruefen(kopf.get("supplierlegalregistrationid"))
+    if _bt30:
+        fehler.append(f"BT-30: {_bt30} (Konfiguration → Haus)")
+    _bt33 = rechtliche_angaben_pruefen(kopf.get("supplierlegalform"))
+    if _bt33:
+        fehler.append(f"BT-33: {_bt33} (Konfiguration → Haus)")
     # BR-DE-6 und BR-DE-7: Telefon UND E-Mail des Hauses sind in XRechnung
     # Pflicht. Fehlt eines, lehnt der Validator ab — und ohne diese Pruefung
     # erfuhr man das erst dort, mit einer Meldung ohne Bezug zur Konfiguration.

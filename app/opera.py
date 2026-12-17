@@ -7,7 +7,7 @@ from string import Formatter
 from decimal import Decimal
 from pathlib import Path
 
-from . import config, db
+from . import config, db, xml_build
 
 log = logging.getLogger(__name__)
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql" / "opera"
@@ -1903,6 +1903,10 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     # Stammdaten ab, und "DE 153 229 077" ist dort eine andere Nummer als
     # "DE153229077". Gesehen in einem frisch eingerichteten Haus (10.11.2026).
     kopf["suppliercompanyid"] = _ohne_leerzeichen(p["ust_id"])
+    # BT-30 und BT-33: nur aus der Konfiguration, nie aus OPERA. Leer heisst:
+    # das Element fehlt in der XRechnung.
+    kopf["supplierlegalregistrationid"] = xml_build.registernummer_normal(p.get("handelsregister"))
+    kopf["supplierlegalform"] = str(p.get("rechtliche_angaben") or "").strip()
     kopf["suppliercontactname"] = p["kontakt_name"]
     hauskontakt(kopf, p)
     kopf["payeefinancialaccountid"] = _ohne_leerzeichen(p["iban"])
