@@ -611,6 +611,14 @@ def detail(request: Request, bill_no: int, meldung: str = "",
     except Exception as e:
         fehler = str(e)
     hinweise = xml_build.pruefsummen(daten) if daten else []
+    # Versendet ist versendet: Der Vermerk zur verdraengten Leitweg-ID (seit
+    # 1.7.1) entsteht aus den OPERA-Daten jedes Mal neu — bei einem Beleg, der
+    # schon draussen ist, waere "wird nicht versendet" falsch.
+    if satz.get("status") == "gesendet":
+        hinweise = [h for h in hinweise if not h.startswith("BT-10")]
+        if daten and daten.get("header"):
+            _q = str(daten["header"].get("buyerreference_quelle") or "")
+            daten["header"]["buyerreference_quelle"] = _q.replace(" (bitte prüfen)", "")
     # Findet die Vorpruefung heute nichts mehr, verschwinden alte Befunde aus
     # Liste und Sichtpruefung — nur wenn die Daten wirklich geladen wurden.
     if daten and not fehler and satz.get("status") and ablauf.vorpruefung_bereinigen(
@@ -623,7 +631,8 @@ def detail(request: Request, bill_no: int, meldung: str = "",
         request, satz=satz, profil=profil, adressen=adressen, pruefung=pruefung,
         daten=daten, hinweise=hinweise, fehler=fehler, meldung=meldung,
         zurueck=_zurueck(zurueck),
-        referenzen=ablauf.buyerreference_vorschlaege(daten.get("header") or {}) if daten else [],
+        referenzen=(ablauf.buyerreference_vorschlaege(daten.get("header") or {})
+                    if daten and satz.get("status") != "gesendet" else []),
         empfaenger_erlaubt=erlaubt, buchung=buchung,
         bezahlt_mit=xml_build.zahlarten_uebersicht((daten or {}).get("zahlungen")),
         positionsarten=opera.POSITIONSARTEN,

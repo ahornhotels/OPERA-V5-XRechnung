@@ -866,6 +866,11 @@ def rechnungsdaten(cfg: dict, bill_no: int) -> dict:
         daten["header"]["buyerreference"] = wert
         daten["header"]["buyerreference_quelle"] = "von Hand eingetragen"
         daten["header"]["buyerreference_gekuerzt"] = gekuerzt or None
+        # Von Hand entschieden: Der Hinweis auf eine verdraengte Leitweg-ID
+        # ist damit erledigt und haelt die Rechnung nicht mehr an.
+        for _vermerk in ("leitweg_verdraengt", "leitweg_verdacht_bestellnr", "leitweg_ungueltig",
+                         "leitweg_verdacht"):
+            daten["header"].pop(_vermerk, None)
 
     # Wie die Positionen dastehen. Auch das MUSS hier geschehen und nicht erst
     # in der Erzeugung: Die Detailseite zeigt sonst andere Positionen, als
@@ -944,18 +949,23 @@ def buyerreference_vorschlaege(kopf: dict) -> list[dict]:
     """Was OPERA zu dieser Rechnung an Referenzen hergibt — zur Auswahl auf
     der Detailseite. Der Anwender soll sehen, was da ist, statt raten zu
     muessen, was die Kette gewaehlt hat."""
-    felder = (("leitweg_id_vorhanden", "Leitweg-ID der Behörde"),
+    felder = (("buyer_reference1", "Bestellnr. an der Reservierung"),
+              ("leitweg_id_vorhanden", "Leitweg-ID der Behörde"),
               ("kartei_referenz", "Käuferreferenz aus dem Feld der Firmenkartei"),
-              ("buyer_reference1", "Buyer Reference1 an der Reservierung"),
+              ("erechnung_referenz", "Vereinbarte Referenz (E-Rechnungs-Kennzeichnung am Profil)"),
               ("externe_referenz", "External Reference an der Reservierung"),
               ("kundenreferenz", "Custom Ref. an der Reservierung (manchmal Portalnummer)"),
               ("reservierungsnummer", "Reservierungsnummer — unsere Nummer, nicht seine"))
     aus, gesehen = [], set()
     for feld, beschreibung in felder:
         wert = str(kopf.get(feld) or "").strip()
-        if wert and wert not in gesehen:
-            gesehen.add(wert)
-            aus.append({"wert": opera.kuerzen(wert)[0], "quelle": beschreibung})
+        if feld == "leitweg_id_vorhanden" and wert and not opera.leitweg_echt(wert):
+            beschreibung = ("Käuferreferenz aus dem Feld der Firmenkartei" if kopf.get("leitweg_aus_kartei")
+                            else "als Leitweg-ID am Profil, aber Aufbau oder Prüfziffer passen nicht")
+        anzeige = opera.kuerzen(wert)[0]
+        if anzeige and anzeige not in gesehen:
+            gesehen.add(anzeige)
+            aus.append({"wert": anzeige, "quelle": beschreibung})
     return aus
 
 
@@ -1044,6 +1054,11 @@ def xml_erzeugen(cfg: dict, bill_no: int, ersetzen: bool = False,
     # und ein zweiter Umlauf durch OPERA kostet ohne Not Zeit.
     daten = daten if daten is not None else rechnungsdaten(cfg, bill_no)
     hinweise = xml_build.pruefsummen(daten)
+    # Versendet ist versendet: Der BT-10-Vermerk zur verdraengten Leitweg-ID
+    # entsteht aus den OPERA-Daten neu und gilt fuer einen Beleg, der schon
+    # draussen ist, nicht mehr ("Heutigen Stand ablegen").
+    if (store.rechnung(bill_no) or {}).get("status") == "gesendet":
+        hinweise = [h for h in hinweise if not h.startswith("BT-10")]
     xml = xml_build.bauen(daten, version)
     pfad = _ordner(cfg, "xml_ordner") / f"{bill_no}.xml"
     if not ablegen:

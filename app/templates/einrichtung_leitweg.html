@@ -113,9 +113,10 @@
              placeholder="z. B. UDFC05" size="12"
              title="UDFC01 bis UDFC40, oder leer lassen">
     </label>
-    <p class="klein">Leer lassen heißt: Die Anwendung sieht dort nicht nach. Dann gilt
-    die bisherige Reihenfolge — Buyer Reference1 an der Reservierung, sonst die
-    Reservierungsnummer.</p>
+    <p class="klein">Leer lassen heißt: Die Anwendung sieht dort nicht nach. Die übrigen
+    Stufen bleiben: „Bestellnr.“ an der Reservierung (geht ohnehin vor), Mitgliedschaften
+    am Profil, CRS No., Custom Ref., zuletzt der Ersatzwert — die ganze Reihenfolge steht
+    auf der Konfigurationsseite.</p>
     <button class="haupt">Übernehmen</button>
   </form>
 
@@ -133,10 +134,12 @@
   die Rechnungen neu ein und öffnen eine Rechnung dieses Kunden. Unter
   <em>Käuferreferenz</em> muss dann die Leitweg-ID stehen, und daneben „Leitweg-ID"
   als Herkunft — nicht „Ersatzwert".</p>
-  <p class="klein">Steht dort etwas anderes als eine Leitweg-ID, sagt die Anwendung es
-  in der Prüfung und benutzt den Wert <strong>nicht</strong>. Eine Leitweg-ID hat einen
-  festen Aufbau (Ziffern, Bindestrich, zweistellige Prüfziffer); was nicht so aussieht,
-  geht nicht als Behördenadresse hinaus.</p>
+  <p class="klein">Steht dort etwas anderes als eine Leitweg-ID, geht der Wert seit 1.5.4
+  trotzdem als BT-10 hinaus — als gewöhnliche Käuferreferenz, und die Detailseite nennt
+  ihn so. Eine Leitweg-ID hat einen festen Aufbau (Ziffern, Bindestrich, zweistellige
+  Prüfziffer nach MOD 97-10); nur wenn beides stimmt, heißt die Herkunft „Leitweg-ID“.
+  Seit 1.7.1 geht eine „Bestellnr.“ an der Reservierung vor — verdrängt sie eine
+  Leitweg-ID, wird die Rechnung angehalten.</p>
 </section>
 
 <p class="fusszeile"><a class="knopf zurueck" href="/konfiguration">&#8592; Zur Konfiguration</a></p>
