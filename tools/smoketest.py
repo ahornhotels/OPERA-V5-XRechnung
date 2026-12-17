@@ -2721,6 +2721,44 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
            "eine gueltige Vorlage wird gespeichert")
     klient.post("/konfiguration", data={"property.buyerreference_vorlage": _vorher_vorlage or ""},
                 follow_redirects=False)
+    # BT-30/BT-33 auf der Konfigurationsseite: Felder da, Pruefung beim Speichern.
+    pruefe('name="property.handelsregister"' in _kseite_v and 'name="property.rechtliche_angaben"' in _kseite_v
+           and "§ 35a GmbHG" in _kseite_v and "§ 37a HGB" in _kseite_v and "§ 25a GenG" in _kseite_v,
+           "Konfiguration: Felder fuer BT-30 und BT-33 mit Hilfetext nach HGB")
+    _a = klient.post("/konfiguration", data={"property.handelsregister": "DE123456789"}, follow_redirects=False)
+    pruefe("NICHT" in _a.headers.get("location", "") and not config.laden()["property"].get("handelsregister"),
+           "BT-30: USt-IdNr. als Registernummer wird nicht gespeichert")
+    _a = klient.post("/konfiguration", data={"property.handelsregister": "HRB 1 #B & C"}, follow_redirects=True)
+    pruefe("HRB 1 #B &amp; C" in _a.text and "keine Registernummer" in _a.text,
+           "Ablehnungsmeldung mit # und & kommt vollstaendig an")
+    _a = klient.post("/konfiguration", data={"property.handelsregister": "GenR 77"}, follow_redirects=False)
+    pruefe(config.laden()["property"].get("handelsregister") == "GnR 77", "BT-30: GenR wird als GnR gespeichert")
+    _kp = klient.get("/konfiguration").text
+    import re as _re_p
+    _pat = _re_p.search(r'name="property.handelsregister"[^>]*pattern="([^"]+)"', _kp)
+    pruefe(_pat is not None and all(_re_p.fullmatch(_pat.group(1).replace("&#34;", '"'), w)
+                                    for w in ("GenR 77", "HRB 12345 B", "HRB12345")),
+           "BT-30: das Browsermuster laesst GenR und die gueltigen Schreibweisen zu")
+    # Browser uebersetzen pattern mit dem v-Flag: In Zeichenklassen sind dort
+    # ( ) [ ] { } / - | und doppelte Satzzeichen verboten. Nur einfache Bereiche zulassen.
+    pruefe(_pat is not None and all(_re_p.fullmatch(r"(?:[A-Za-z]-[A-Za-z]|[0-9]-[0-9])+", k)
+                                    for k in _re_p.findall(r"\[([^\]]*)\]", _pat.group(1))),
+           "BT-30: Browsermuster nur mit einfachen Bereichen in Zeichenklassen (v-Flag)")
+    klient.post("/konfiguration", data={"property.handelsregister": " HRB12345 ",
+                                        "property.rechtliche_angaben": " GmbH; Sitz: Musterstadt "},
+                follow_redirects=False)
+    pruefe((config.laden()["property"].get("handelsregister"), config.laden()["property"].get("rechtliche_angaben"))
+           == ("HRB 12345", "GmbH; Sitz: Musterstadt"),
+           "BT-30/BT-33 werden vereinheitlicht gespeichert")
+    _a = klient.post("/konfiguration", data={"property.rechtliche_angaben": "Zeile1\nZeile2"}, follow_redirects=False)
+    pruefe("NICHT" in _a.headers.get("location", "")
+           and config.laden()["property"].get("rechtliche_angaben") == "GmbH; Sitz: Musterstadt",
+           "BT-33 mit Zeilenumbruch wird nicht gespeichert")
+    klient.post("/konfiguration", data={"property.handelsregister": "", "property.rechtliche_angaben": ""},
+                follow_redirects=False)
+    pruefe(config.laden()["property"].get("handelsregister") == ""
+           and config.laden()["property"].get("rechtliche_angaben") == "",
+           "BT-30/BT-33 lassen sich wieder leeren")
     klient.post("/konfiguration", data={"mail.bcc": "test@beispiel.de"},
                 follow_redirects=False)
     danach = config.laden()
@@ -4717,6 +4755,48 @@ def _db_mit_resortkontakt(sql, parameter=None):
 
 
 opera.db.abfrage = _db_mit_resortkontakt
+# --- BT-30 / BT-33: Registernummer und rechtliche Angaben (nur Konfiguration) ---
+_v = json.loads(json.dumps(rechnung))
+_v["header"].pop("supplierlegalregistrationid", None); _v["header"].pop("supplierlegalform", None)
+_t_ohne = xml_build.bauen(_v).decode()
+_vk = _t_ohne[_t_ohne.index("<cac:AccountingSupplierParty>"):_t_ohne.index("</cac:AccountingSupplierParty>")]
+_vle = _vk[_vk.index("<cac:PartyLegalEntity>"):_vk.index("</cac:PartyLegalEntity>")]
+pruefe("CompanyID" not in _vle and "CompanyLegalForm" not in _vle,
+       "BT-30/BT-33 leer: PartyLegalEntity des Verkaeufers wie bisher (nur RegistrationName)")
+_v["header"].update(supplierlegalregistrationid="HRB 12345 B",
+                    supplierlegalform="GmbH & Co. KG; Sitz: Musterstadt; Amtsgericht Musterstadt <HRA 1>")
+_t_mit = xml_build.bauen(_v).decode()
+_vk = _t_mit[_t_mit.index("<cac:AccountingSupplierParty>"):_t_mit.index("</cac:AccountingSupplierParty>")]
+_vle = _vk[_vk.index("<cac:PartyLegalEntity>"):_vk.index("</cac:PartyLegalEntity>")]
+pruefe("<cbc:CompanyID>HRB 12345 B</cbc:CompanyID>" in _vle
+       and "<cbc:CompanyLegalForm>GmbH &amp; Co. KG; Sitz: Musterstadt; Amtsgericht Musterstadt &lt;HRA 1&gt;</cbc:CompanyLegalForm>" in _vle
+       and _vle.index("RegistrationName") < _vle.index("CompanyID") < _vle.index("CompanyLegalForm"),
+       "BT-30/BT-33 in PartyLegalEntity des Verkaeufers, UBL-Reihenfolge, maskiert")
+pruefe(_t_mit.count("<cbc:CompanyID>DE123456789</cbc:CompanyID>") == 1,
+       "BT-31 (USt-IdNr.) bleibt unveraendert in PartyTaxScheme")
+pruefe(not [f for f in xml_build.pruefsummen(_v) if f.startswith(("BT-30", "BT-33"))],
+       "gueltige BT-30/BT-33: keine Meldung in der Vorpruefung")
+for _hr, _ok in (("HRB 12345", True), ("HRA 1", True), ("GnR 77", True), ("GsR 5", True), ("PR 1234", True),
+                 ("VR 9999", True), ("HRB 12345 B", True), ("HRB12345", True), ("  HRB   12345  ", True),
+                 ("", True), ("DE123456789", False), ("HRB 0123", False), ("hrb 12345", False),
+                 ("Amtsgericht Berlin HRB 12345", False), ("HRB 12345678", False), ("HRC 1", False),
+                 ("HRB 12345 b", False), ("HRB 12345, AG Musterstadt", False), ("HRB\n12345\nX", True)):
+    pruefe((xml_build.registernummer_pruefen(_hr) == "") is _ok, f"BT-30 {_hr!r} — {'gueltig' if _ok else 'abgelehnt'}")
+for _roh, _soll in (("HRB12345", "HRB 12345"), ("  HRB   12345  B ", "HRB 12345 B"), ("VR 9", "VR 9"),
+                    ("GenR 123", "GnR 123")):
+    pruefe(xml_build.registernummer_normal(_roh) == _soll, f"BT-30 {_roh!r} -> {_soll!r}")
+for _ra, _ok in (("GmbH; Sitz: Musterstadt", True), ("", True), ("a\nb", False), ("a\tb", False),
+                 ("a\x00b", False), ("x" * 500, True), ("x" * 501, False), ("Ümlaut & Co. <KG>", True),
+                 ("a\u2028b", False), ("a\u2029b", False), ("a\x85b", False), ("a\x9fb", False),
+                 ("Geschäftsführerin: Zoë Ørsted", True), ("GmbH \ud800", False)):
+    pruefe((xml_build.rechtliche_angaben_pruefen(_ra) == "") is _ok, f"BT-33 {_ra[:20]!r} — {'gueltig' if _ok else 'abgelehnt'}")
+pruefe("ungültige Unicode" in xml_build.rechtliche_angaben_pruefen("GmbH \ud800"),
+       "BT-33: defektes Unicode-Zeichen bekommt eine eigene Meldung")
+_v["header"]["supplierlegalregistrationid"] = "DE123456789"
+_v["header"]["supplierlegalform"] = "a\nb"
+_vf = xml_build.pruefsummen(_v)
+pruefe(any(f.startswith("BT-30") for f in _vf) and any(f.startswith("BT-33") for f in _vf),
+       "von Hand falsch eingetragene BT-30/BT-33 halten die Rechnung in der Vorpruefung an")
 try:
     for _tel, _mail, _soll_tel, _soll_mail, _fall in (
             ("+49 30 111111", "buchhaltung@haus.example", "+49 30 111111",
@@ -4740,6 +4820,19 @@ try:
            == ("DE123456789", "DE02120300000000202051", "BYLADEM1001"),
            f"USt-IdNr., IBAN und BIC gehen ohne Leerzeichen in die XRechnung "
            f"({_kk['suppliercompanyid']}, {_kk['payeefinancialaccountid']}, {_kk['payeefinancialaccountbic']})")
+    # BT-30/BT-33 kommen nur aus der Konfiguration; fehlen die Schluessel, bleibt beides leer.
+    _cfg_k = json.loads(json.dumps(cfg))
+    _cfg_k["property"].update(handelsregister=" HRB12345 ", rechtliche_angaben="  GmbH; Sitz: Musterstadt  ",
+                              udf_leitweg="")
+    _kk = opera.rechnung(_cfg_k, 1)["header"]
+    pruefe((_kk["supplierlegalregistrationid"], _kk["supplierlegalform"]) == ("HRB 12345", "GmbH; Sitz: Musterstadt"),
+           f"BT-30/BT-33 aus der Konfiguration ({_kk['supplierlegalregistrationid']!r}, {_kk['supplierlegalform']!r})")
+    _cfg_k = json.loads(json.dumps(cfg))
+    _cfg_k["property"].pop("handelsregister", None); _cfg_k["property"].pop("rechtliche_angaben", None)
+    _cfg_k["property"]["udf_leitweg"] = ""
+    _kk = opera.rechnung(_cfg_k, 1)["header"]
+    pruefe(not _kk["supplierlegalregistrationid"] and not _kk["supplierlegalform"],
+           "BT-30/BT-33 ohne Eintrag: leer, nichts aus OPERA")
 finally:
     opera.db.abfrage = _echt_abfrage2
 _kx = xml_build.bauen(dict(json.loads(json.dumps(rechnung)), header=dict(
