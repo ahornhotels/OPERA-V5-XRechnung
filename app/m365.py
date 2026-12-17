@@ -15,6 +15,7 @@ von diesem Modul nichts."""
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import re
@@ -42,6 +43,7 @@ _GUID = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 # Streng, weil der Wert in eine URL eingesetzt wird.
 _DOMAIN = re.compile(r"^(?=.{4,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                      r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+_TOKENZEICHEN = re.compile(r"[A-Za-z0-9._~+/=-]+")
 _POSTFACH = re.compile(r"^[^@\s,;<>()\"']+@[^@\s,;<>()\"']+\.[^@\s,;<>()\"']+$")
 
 # Haeufige Fehlercodes von Entra ID, uebersetzt in das, was zu tun ist.
@@ -65,6 +67,17 @@ def art(m: dict) -> str:
     return str((m or {}).get("anmeldung") or PASSWORT).strip().lower()
 
 
+def ist_m365_host(host: str) -> bool:
+    """Ist der SMTP-Server Microsoft 365 (weltweite Cloud)? SICHERHEITSPRUEFUNG,
+    nicht nur fuer die Meldung: Nur an diese Server geht das Token (siehe
+    einstellungen_pruefen). Ein anderer Server koennte es eine Stunde lang bei
+    Microsoft benutzen. Nicht lockern. Bewusst ohne .outlook.cn (China, von
+    21Vianet betrieben) und .office365.us (Government) — fuer die gilt das
+    Token der weltweiten Cloud ohnehin nicht."""
+    h = str(host or "").strip().lower().rstrip(".")
+    return h.endswith((".office365.com", ".outlook.com"))
+
+
 def postfach(m: dict) -> str:
     """Das Postfach, an dem angemeldet wird: der Benutzer, sonst der Absender."""
     return str(m.get("benutzer") or m.get("absender") or "").strip()
@@ -84,14 +97,22 @@ def einstellungen_pruefen(m: dict) -> list[str]:
         fehler.append("Anwendungs-ID (Client-ID) fehlt")
     elif not _GUID.match(client):
         fehler.append(f"Anwendungs-ID „{client}“ ist keine GUID")
-    if not str(m.get("oauth_geheimnis") or "").strip():
+    if not _geheimnis(m):
         fehler.append("Geheimnis (Client Secret) fehlt")
     p = postfach(m)
     if not p:
         fehler.append("Benutzer (Postfach) fehlt")
     elif not (_POSTFACH.match(p) and p.isascii()):
         fehler.append(f"Benutzer „{p}“ ist keine einzelne Postfachadresse")
-    if str(m.get("verschluesselung") or "starttls").lower() not in ("starttls", "ssl"):
+    # Das Token gilt fuer outlook.office365.com. Ginge es an einen anderen
+    # Server (etwa den alten Mailserver, der stehen blieb), koennte der es eine
+    # Stunde lang bei Microsoft benutzen. Deshalb nur an Microsoft 365.
+    host = str(m.get("smtp_host") or "").strip()
+    if not ist_m365_host(host):
+        fehler.append(f"SMTP-Server „{host}“ ist nicht Microsoft 365 — für OAuth "
+                      "smtp.office365.com eintragen")
+    # smtp.office365.com bietet nur STARTTLS auf Port 587, kein SSL auf 465.
+    if str(m.get("verschluesselung") or "starttls").strip().lower() != "starttls":
         fehler.append("Verschlüsselung muss starttls sein (Microsoft 365: smtp.office365.com, Port 587)")
     return fehler
 
@@ -100,8 +121,15 @@ _cache: dict = {}
 _sperre = threading.Lock()
 
 
+def _geheimnis(m: dict) -> str:
+    """Das Geheimnis ohne Leerzeichen und Zeilenumbruch am Rand — beim Kopieren
+    aus dem Entra-Portal rutschen sie leicht mit, und Microsoft lehnt das
+    Geheimnis dann als falsch ab (AADSTS7000215)."""
+    return str(m.get("oauth_geheimnis") or "").strip()
+
+
 def _schluessel(m: dict) -> tuple:
-    geheim = hashlib.sha256(str(m.get("oauth_geheimnis") or "").encode()).hexdigest()
+    geheim = hashlib.sha256(_geheimnis(m).encode()).hexdigest()
     return (str(m.get("oauth_mandant") or "").strip().lower(),
             str(m.get("oauth_client_id") or "").strip().lower(), geheim)
 
@@ -160,7 +188,7 @@ def token(m: dict, *, jetzt=time.time, abrufen=None, sekunden: float = 20) -> st
     daten = urllib.parse.urlencode({
         "grant_type": "client_credentials",
         "client_id": str(m["oauth_client_id"]).strip(),
-        "client_secret": str(m["oauth_geheimnis"]),
+        "client_secret": _geheimnis(m),
         "scope": SCOPE}).encode()
     try:
         antwort = (abrufen or _abrufen)(url, daten, sekunden)
@@ -171,22 +199,41 @@ def token(m: dict, *, jetzt=time.time, abrufen=None, sekunden: float = 20) -> st
             roh = b""
         raise AnmeldeFehler(f"Microsoft 365 hat kein Token ausgestellt (HTTP {e.code}): "
                             f"{_fehler_text(roh)}") from e
+    except http.client.HTTPException as e:
+        # Abgebrochene Antwort, kaputte Statuszeile: Microsoft war erreichbar,
+        # aber die Antwort kam kaputt an. Kein OSError — ohne diesen Zweig
+        # liefe der Fehler am MailFehler vorbei.
+        raise AnmeldeFehler(f"Die Antwort von login.microsoftonline.com kam unvollständig an "
+                            f"({type(e).__name__}). Steht ein Proxy dazwischen?") from e
     except (urllib.error.URLError, OSError, TimeoutError) as e:
         grund = getattr(e, "reason", None) or e
         raise AnmeldeFehler(f"login.microsoftonline.com ist nicht erreichbar ({grund}). "
                             "Die Anwendung braucht ausgehend HTTPS (Port 443) dorthin.") from e
     except ValueError as e:
         raise AnmeldeFehler(f"Die Antwort von Microsoft war nicht lesbar: {e}") from e
-    wert = str((antwort or {}).get("access_token") or "")
+    if not isinstance(antwort, dict):
+        raise AnmeldeFehler("Die Antwort von Microsoft war nicht lesbar: kein JSON-Objekt "
+                            f"({type(antwort).__name__}). Steht ein Proxy dazwischen?")
+    wert = antwort.get("access_token") or ""
+    # Nur Zeichen, die in einem Token vorkommen (JWT: Base64url und Punkte).
+    # Steuerzeichen wie \x01 sind die Trenner im XOAUTH2-Text.
+    if not isinstance(wert, str) or (wert and not _TOKENZEICHEN.fullmatch(wert)):
+        raise AnmeldeFehler("Die Antwort von Microsoft enthielt kein brauchbares Token. "
+                            "Steht ein Proxy dazwischen?")
     if not wert:
         raise AnmeldeFehler("Microsoft 365 hat geantwortet, aber kein Token geliefert: "
-                            f"{_fehler_text(json.dumps(antwort or {}).encode())}")
+                            f"{_fehler_text(json.dumps(antwort).encode())}")
     try:
-        dauer = int((antwort or {}).get("expires_in") or 3599)
-    except (TypeError, ValueError):
+        dauer = int(antwort.get("expires_in") or 3599)
+    except (TypeError, ValueError, OverflowError):
         dauer = 3599
-    with _sperre:
-        _cache[schluessel] = (wert, jetzt() + dauer)
+    # Unsinnige Laufzeiten begrenzen: hoechstens ein Tag. Gilt das Token
+    # kuerzer als der Puffer, wird es fuer diese Mail benutzt, aber nicht
+    # gemerkt — es waere beim naechsten Mal ohnehin zu alt.
+    dauer = min(dauer, 86400)
+    if dauer > PUFFER:
+        with _sperre:
+            _cache[schluessel] = (wert, jetzt() + dauer)
     return wert
 
 

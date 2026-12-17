@@ -31,3 +31,5 @@ reference/
 
 # Oracle Instant Client fuer den Thick-Modus (DPY-3015), von der Anwendung geladen
 oracle/
+# Sperrdateien von Office (Word, PowerPoint, Excel)
+~$*

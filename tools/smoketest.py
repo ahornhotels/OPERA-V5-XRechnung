@@ -2422,7 +2422,8 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         "mail.anmeldung": "oauth_m365", "mail.oauth_mandant": " hotel.onmicrosoft.com ",
         "mail.oauth_client_id": "11111111-2222-3333-4444-555555555555",
         "mail.oauth_geheimnis": "GEHEIM~frisch.eingetragen", "mail.benutzer": "rechnung@haus.example",
-        "mail.verschluesselung": "starttls"}, follow_redirects=False)
+        "mail.verschluesselung": "starttls", "mail.smtp_host": "smtp.office365.com",
+        "mail.absender": "rechnung@haus.example"}, follow_redirects=False)
     _mdatei = (config.CONFIG_DIR / "app.json").read_text(encoding="utf-8")
     _mnach = config.laden()["mail"]
     pruefe("NICHT" not in _r.headers.get("location", "")
@@ -2433,13 +2434,221 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
            and _json.loads(_mdatei)["mail"]["oauth_geheimnis"].startswith("enc:")
            and "GEHEIM~frisch.eingetragen" not in klient.get("/konfiguration").text,
            "Konfiguration: das Geheimnis steht verschluesselt in der Datei und nie auf der Seite")
+    _sv = klient.get("/konfiguration").text
+    pruefe("wird nichts versendet" not in _sv and "Absender fehlt" not in _sv and "UNVERSCHLÜSSELT" not in _sv,
+           "Konfiguration: vollstaendiges OAuth (mit Absender) zeigt weder Hindernis noch Warnung")
     pruefe(_mnach.get("passwort") == _mvor.get("passwort"),
            "Konfiguration: das bisherige Passwort bleibt fuer den Rueckweg gespeichert")
     klient.post("/konfiguration", data={"mail.anmeldung": "oauth_m365", "mail.oauth_geheimnis": ""},
                 follow_redirects=False)
     pruefe(config.laden()["mail"]["oauth_geheimnis"] == "GEHEIM~frisch.eingetragen",
            "Konfiguration: ein leeres Geheimnisfeld laesst das gespeicherte stehen")
+    klient.post("/konfiguration", data={"mail.anmeldung": "oauth_m365", "mail.oauth_geheimnis": "   "},
+                follow_redirects=False)
+    pruefe(config.laden()["mail"]["oauth_geheimnis"] == "GEHEIM~frisch.eingetragen",
+           "Konfiguration: ein Geheimnis nur aus Leerzeichen ueberschreibt das gespeicherte nicht")
+    klient.post("/konfiguration", data={"mail.anmeldung": "passwort", "mail.oauth_geheimnis": "   "},
+                follow_redirects=False)
+    pruefe(config.laden()["mail"]["oauth_geheimnis"] == "GEHEIM~frisch.eingetragen",
+           "Konfiguration: auch bei Passwort-Anmeldung ueberschreiben Leerzeichen das Geheimnis nicht")
+    klient.post("/konfiguration", data={"mail.anmeldung": "oauth_m365",
+                                        "mail.oauth_geheimnis": " GEHEIM~kopiert.mit.rand \n"},
+                follow_redirects=False)
+    pruefe(config.laden()["mail"]["oauth_geheimnis"] == "GEHEIM~kopiert.mit.rand",
+           "Konfiguration: Leerzeichen und Zeilenumbruch am Rand des Geheimnisses werden entfernt")
+    # Von Hand mit Leerzeichen eingetragen: Die Seite zeigt trotzdem OAuth an,
+    # sonst schickte das naechste Speichern stillschweigend "passwort".
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"]["anmeldung"] = " OAuth_M365 "
+    config.speichern(_cfg_hand)
+    pruefe('value="oauth_m365" selected' in klient.get("/konfiguration").text,
+           "Konfiguration: eine von Hand mit Leerzeichen eingetragene Anmeldung wird richtig angezeigt")
+    _cfg_hand = config.laden()
+    _vs_vor = _cfg_hand["mail"].get("verschluesselung")
+    _cfg_hand["mail"]["verschluesselung"] = " SSL "
+    config.speichern(_cfg_hand)
+    pruefe('value="ssl" selected' in klient.get("/konfiguration").text,
+           "Konfiguration: eine von Hand eingetragene Verschluesselung ' SSL ' wird richtig angezeigt")
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"].update(verschluesselung=" starttls ", anmeldung="passwort")
+    config.speichern(_cfg_hand)
+    _seite_pw = klient.get("/konfiguration").text
+    pruefe('value=" starttls " selected' in _seite_pw and 'value="starttls" selected' not in _seite_pw,
+           "Konfiguration: ' starttls ' beim Passwort-Versand erscheint als unbekannt, nicht als starttls")
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"]["verschluesselung"] = "tls"
+    config.speichern(_cfg_hand)
+    _seite_tls = klient.get("/konfiguration").text
+    klient.post("/konfiguration", data={"mail.verschluesselung": "tls", "mail.absender_name":
+                                        config.laden()["mail"].get("absender_name") or ""},
+                follow_redirects=False)
+    pruefe('value="tls" selected' in _seite_tls and "tls (unbekannt)" in _seite_tls
+           and config.laden()["mail"]["verschluesselung"] == "tls",
+           "Konfiguration: eine unbekannte Verschluesselung bleibt beim Speichern, wie sie ist")
+    # Roter Hinweis nach denselben Regeln wie mailer.senden (Passwort-Weg).
+    for _v, _ben, _warnung in (("tls", "rechnung@haus.example", True), ("keine", "rechnung@haus.example", True),
+                               ("tls", "", False), ("starttls", "rechnung@haus.example", False)):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(verschluesselung=_v, benutzer=_ben, anmeldung="passwort", aktiv=True)
+        config.speichern(_cfg_hand)
+        _s = klient.get("/konfiguration").text
+        pruefe(("angemeldet wird nur mit starttls oder ssl" in _s) == _warnung,
+               f"Konfiguration: Verschluesselung {_v!r}, Benutzer {'ja' if _ben else 'nein'} — "
+               f"{'roter Hinweis' if _warnung else 'kein Hinweis'}")
+    # Blindkopien auf der Seite: dieselben Regeln wie beim Versand.
+    # Seite und Versand einig: rot genau dann, wenn senden() ablehnt.
+    for _bcc in ("a@[b.example", "a@b]x.example", "archiv@[10.0.0.5]", "a@=?utf-8?q?x.example"):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(aktiv=True, bcc=_bcc, erlaubte_empfaenger=[])
+        config.speichern(_cfg_hand)
+        _sb = klient.get("/konfiguration").text
+        _lehnt_ab = not mailer.blindkopie_verwendbar(_bcc)   # dass senden() dasselbe tut: Abschnitt 10
+        pruefe(("Blindkopie „" in _sb) == _lehnt_ab,
+               f"Konfiguration bei Blindkopie {_bcc!r} ({'rot' if _lehnt_ab else 'geht'})")
+    # City-Ledger-Kopie: nur Warnung (die uebrigen Rechnungen gehen); zwei
+    # Kopien, die zusammen ein kodiertes Textstueck ergeben: ebenso.
+    for _bcc, _cl, _erwartet in (("", "keine-adresse.example", "Debitorenkonto werden so nicht versendet"),
+                                 ("a=?utf@b.example", "c?q?@d.example", "ergeben zusammen")):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(aktiv=True, bcc=_bcc, bcc_city_ledger=_cl, erlaubte_empfaenger=[])
+        config.speichern(_cfg_hand)
+        _sb = klient.get("/konfiguration").text
+        _hind = _re0.search(r"wird nichts versendet:(.*?)</p>", _sb, _re0.S)
+        pruefe(_erwartet in _sb and not (_hind and ("City Ledger" in _hind.group(1)
+                                                   or "ergeben zusammen" in _hind.group(1))),
+               f"Konfiguration: Blindkopien {_bcc!r}/{_cl!r} — Warnung „{_erwartet}“")
+    # Blindkopie mit Umlaut: Absender wird auch im SMTPUTF8-Modus geprueft.
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"].update(aktiv=True, bcc="archiv@hotel-müller.example", bcc_city_ledger="",
+                             absender="rechnung@haus.example", absender_name="Hötel\x96x",
+                             erlaubte_empfaenger=[])
+    config.speichern(_cfg_hand)
+    _su = klient.get("/konfiguration").text
+    _hu = _re0.search(r"wird nichts versendet:(.*?)</p>", _su, _re0.S)
+    pruefe(_hu and "roh in den" in _hu.group(1),
+           "Konfiguration: allgemeine Blindkopie mit Umlaut — Absendername (SMTPUTF8) als Hindernis")
+    # Nur die City-Ledger-Kopie oder nur Gaeste mit Umlaut betroffen: Warnung.
+    for _b, _c in (("", "archiv@hotel-müller.example"), ("archiv@hotel.example", "")):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(bcc=_b, bcc_city_ledger=_c)
+        config.speichern(_cfg_hand)
+        _su = klient.get("/konfiguration").text
+        _hu = _re0.search(r"wird nichts versendet:(.*?)</p>", _su, _re0.S)
+        pruefe("Adressen mit Umlauten" in _su and not (_hu and "roh in den" in _hu.group(1)),
+               f"Konfiguration: SMTPUTF8-Absender bei bcc={_b!r}, cl={_c!r} — nur Warnung")
+    # Von Hand ein Nicht-Text als Blindkopie: Seite erscheint trotzdem.
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"].update(bcc=1, bcc_city_ledger=True, absender_name="Hotel")
+    config.speichern(_cfg_hand)
+    _rb = klient.get("/konfiguration")
+    pruefe(_rb.status_code == 200 and "keine einzelne gültige" in _rb.text,
+           "Konfiguration: Blindkopie als Nicht-Text — Seite erscheint, Hinweis rot")
+    _cfg_hand = config.laden()
+    for _k in ("bcc", "bcc_city_ledger", "erlaubte_empfaenger", "aktiv", "absender", "absender_name"):
+        if _k in _mvor:
+            _cfg_hand["mail"][_k] = _mvor[_k]
+        else:
+            _cfg_hand["mail"].pop(_k, None)
+    config.speichern(_cfg_hand)
+    # Unverschluesselt, aber gewollt ("keine") oder versehentlich (" starttls ").
+    for _v, _warnung in (("keine", False), (" starttls ", True), ("tls", True)):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(verschluesselung=_v, benutzer="", anmeldung="passwort", aktiv=True)
+        config.speichern(_cfg_hand)
+        _s = klient.get("/konfiguration").text
+        pruefe(("UNVERSCHLÜSSELT" in _s) == _warnung,
+               f"Konfiguration: Verschluesselung {_v!r} ohne Benutzer — "
+               f"{'Warnung unverschluesselt' if _warnung else 'keine Warnung (gewollt)'}")
+    # Von Hand ein Nicht-Text (true) und ein Port, der keine Zahl ist: Die
+    # Seite erscheint trotzdem und sagt es.
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"].update(verschluesselung=True, smtp_port="587a", aktiv=True, benutzer="")
+    config.speichern(_cfg_hand)
+    _rk = klient.get("/konfiguration")
+    pruefe(_rk.status_code == 200 and "keine Zahl" in _rk.text and "kein gültiger Wert" in _rk.text
+           and "UNVERSCHLÜSSELT" not in _rk.text,
+           "Konfiguration: Nicht-Text in verschluesselung und falscher Port — Seite erscheint, Hindernisse rot")
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"]["smtp_port"] = None   # fehlende Schluessel ergaenzt laden() wieder
+    _cfg_hand["mail"]["absender"] = ""
+    config.speichern(_cfg_hand)
+    _rk = klient.get("/konfiguration").text
+    pruefe("Port fehlt" in _rk and "Port „None“" not in _rk
+           and "Absender fehlt — die Mails gehen ohne Absender" in _rk,
+           "Konfiguration: fehlender Port als 'Port fehlt', leerer Absender als Warnung")
+    for _ab_l in ("   ", "\t", " \n", "\x0b", "\xa0"):
+        _cfg_hand = config.laden()
+        _cfg_hand["mail"].update(absender=_ab_l, absender_name="Hotel", aktiv=True, smtp_host="mail.haus.example",
+                                 smtp_port=587, anmeldung="passwort", verschluesselung="starttls")
+        config.speichern(_cfg_hand)
+        _rk = klient.get("/konfiguration").text
+        pruefe("Absender fehlt —" in _rk and "wird nichts versendet" not in _rk,
+               f"Konfiguration: Absender nur aus Leerraum {_ab_l!r} — Warnung, kein Hindernis")
+    for _feld, _wert, _texte in (("absender", None, ("Absender ist nicht eingetragen",)),
+                                 ("absender", "rechnung@hotel-müller.example", ("muss ASCII sein",)),
+                                 ("absender", "rechnung@haus.example\ufeff", ("muss ASCII sein",)),
+                                 ("absender", "rech\x0bnung@haus.example", ("Absender &#39;rech", "Steuerzeichen")),
+                                 # Leerraum am Rand wird entfernt (auch \n, \x0b, NBSP am Ende):
+                                 ("absender", "rechnung@haus.example\n", None),
+                                 ("absender", "rechnung@haus.example\x0b", None),
+                                 ("absender", "rechnung@haus.example\xa0", None),
+                                 ("absender_name", True, ("ist kein Text",)),
+                                 ("absender_name", "Hotel\nAm See", ("Absendername &#39;Hotel", "Zeilenumbruch")),
+                                 ("absender_name", "Hotel\x00", ("Absendername &#39;Hotel", "Steuerzeichen")),
+                                 ("absender_name", "Hötel am See\x0b", ("Steuerzeichen",)),
+                                 ("absender_name", "Hötel Am\x00See", ("Steuerzeichen",)),
+                                 ("absender_name", "Hotel\tAm See", None),
+                                 ("absender_name", "Hotel\xadname", None),
+                                 ("absender_name", "Hötel am Sée", None)):
+        _cfg_hand = config.laden()
+        # Alles andere gueltig, damit nur der Absender ein Hindernis sein kann.
+        _cfg_hand["mail"].update(absender="rechnung@haus.example", absender_name="Hotel", aktiv=True,
+                                 smtp_host="mail.haus.example", smtp_port=587, anmeldung="passwort",
+                                 verschluesselung="starttls")
+        _cfg_hand["mail"][_feld] = _wert
+        config.speichern(_cfg_hand)
+        _rk = klient.get("/konfiguration").text
+        if _texte:
+            pruefe("wird nichts versendet" in _rk and all(_t in _rk for _t in _texte)
+                   and "Absender fehlt —" not in _rk,
+                   f"Konfiguration: {_feld}={_wert!r} — rotes Hindernis ({', '.join(_texte)})")
+        else:
+            pruefe("wird nichts versendet" not in _rk and "Absender fehlt —" not in _rk,
+                   f"Konfiguration: {_feld}={_wert!r} — kein Hindernis")
+    # Aufraeumen: die Mailwerte von vorher, fehlende Schluessel wieder weg.
+    _cfg_hand = config.laden()
+    for _k in ("verschluesselung", "benutzer", "aktiv", "anmeldung", "smtp_port", "absender", "absender_name",
+               "smtp_host"):
+        if _k in _mvor:
+            _cfg_hand["mail"][_k] = _mvor[_k]
+        else:
+            _cfg_hand["mail"].pop(_k, None)
+    _cfg_hand["mail"]["verschluesselung"] = "tls"
+    config.speichern(_cfg_hand)
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"].update(verschluesselung="ssl", anmeldung="oauth_m365")
+    config.speichern(_cfg_hand)
+    pruefe("wird nichts versendet" in klient.get("/konfiguration").text,
+           "Konfiguration: OAuth mit ssl (etwa aus 1.6.0) wird auf der Seite gemeldet")
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"]["verschluesselung"] = _vs_vor
+    _cfg_hand["mail"]["anmeldung"] = " OAuth_M365 "
+    config.speichern(_cfg_hand)
+    # Unbekannte, von Hand eingetragene Anmeldung: rot gemeldet, beim
+    # Speichern anderer Felder bleibt sie stehen.
+    _cfg_hand = config.laden()
+    _cfg_hand["mail"]["anmeldung"] = "oauth"
+    config.speichern(_cfg_hand)
+    _seite_u = klient.get("/konfiguration").text
+    _ru = klient.post("/konfiguration", data={"mail.anmeldung": "oauth", "mail.absender_name":
+                                              config.laden()["mail"].get("absender_name") or ""},
+                      follow_redirects=False)
+    pruefe('value="oauth" selected' in _seite_u and "ist unbekannt" in _seite_u
+           and "NICHT" not in _ru.headers.get("location", "")
+           and config.laden()["mail"]["anmeldung"] == "oauth",
+           "Konfiguration: unbekannte Anmeldung wird gemeldet und beim Speichern nicht ersetzt")
     klient.post("/konfiguration", data={"mail.anmeldung": "passwort", "mail.benutzer": _mvor.get("benutzer") or "",
+                                        "mail.smtp_host": _mvor.get("smtp_host") or "",
                                         "mail.oauth_mandant": "", "mail.oauth_client_id": ""},
                 follow_redirects=False)
     pruefe(config.laden()["mail"]["anmeldung"] == "passwort"
@@ -4613,10 +4822,25 @@ class _FalscherServer:
         return self
 
     def __exit__(self, *a):
+        # Wie smtplib: QUIT beim Verlassen. Mitten in einer Anmeldung liest
+        # ein echter Server das als Antwort und meldet 501 — das ersetzte die
+        # eigene Meldung, wenn die Verbindung nicht vorher geschlossen wurde.
+        if getattr(self, "mitten_in_auth", False) and not getattr(self, "geschlossen", False):
+            raise _smtplib.SMTPResponseException(501, b"5.5.2 Cannot decode response")
+        if _FalscherServer.quit_fehler is not None:
+            raise _FalscherServer.quit_fehler
         return False
 
+    quit_fehler = None
+
+    def close(self):
+        self.geschlossen = True
+
+    ehlo_fehler = None
+
     def ehlo(self):
-        pass
+        if _FalscherServer.ehlo_fehler is not None:
+            raise _FalscherServer.ehlo_fehler
 
     def starttls(self, context=None):
         _smtp_protokoll.append(("starttls", context))
@@ -4633,7 +4857,10 @@ class _FalscherServer:
         return (235, b"2.7.0 Authentication successful")
 
     def send_message(self, nachricht, from_addr=None, to_addrs=None):
+        # Wie smtplib: der Umschlag (RCPT TO) ist quoteaddr der Adresse.
         _smtp_protokoll.append(("senden", list(to_addrs)))
+        _smtp_protokoll.append(("umschlag", [_smtplib.quoteaddr(a) for a in to_addrs]))
+        _smtp_protokoll.append(("mail_from", _smtplib.quoteaddr(from_addr)))
         _smtp_protokoll.append(("nachricht", nachricht))
         return {a: (554, b"5.7.1 Relay access denied") for a in to_addrs if a in self.ablehnen}
 
@@ -4828,7 +5055,9 @@ try:
                                 ("oauth_client_id", "keine-guid", "keine GUID"),
                                 ("oauth_mandant", "evil.example/../x?", "weder"),
                                 ("benutzer", "a@b.example; c@d.example", "Postfachadresse"),
-                                ("verschluesselung", "keine", "starttls")):
+                                ("verschluesselung", "keine", "starttls"),
+                                ("smtp_host", "mail.haus.example", "nicht Microsoft 365"),
+                                ("smtp_host", "office365.com.evil.example", "nicht Microsoft 365")):
         _mx = json.loads(json.dumps(_mc))
         _mx["mail"][_feld] = _wert
         if _feld == "benutzer":
@@ -4878,6 +5107,821 @@ try:
     pruefe(_s2.auth("XOAUTH2", _m365.xoauth2("rechnung@haus.example", "TOK"),
                     initial_response_ok=True)[0] == 235,
            "echtes smtplib: angenommene XOAUTH2-Anmeldung")
+    # --- 1.6.1: Befunde aus dem Code-Review ---
+    # Geheimnis mit Leerzeichen/Zeilenumbruch am Rand: ohne sie an Microsoft.
+    _m365._abrufen = _tok_ok
+    _m365.vergessen()
+    _tok_anfragen.clear()
+    _m365.token(dict(_mc["mail"], oauth_geheimnis="  GEHEIM~wert\r\n"))
+    pruefe(len(_tok_anfragen) == 1 and "client_secret=GEHEIM~wert&" in _tok_anfragen[0][1],
+           "OAuth: Geheimnis mit Leerzeichen am Rand geht ohne sie an Microsoft")
+    # Unerwartete Fehler beim Token: immer MailFehler, nie eine Verbindung.
+    import http.client as _hc
+
+    def _tok_abbruch(url, daten, sekunden):
+        raise _hc.IncompleteRead(b"{")
+
+    def _tok_liste(url, daten, sekunden):
+        return []
+
+    def _tok_kaputt(url, daten, sekunden):
+        raise RuntimeError("unerwartet")
+    for _f, _name, _text in ((_tok_abbruch, "abgebrochene Antwort", "unvollständig"),
+                             (_tok_liste, "JSON-Liste statt Objekt", "nicht lesbar"),
+                             (_tok_kaputt, "unerwarteter Fehler", "Token nicht zu bekommen")):
+        _m365._abrufen = _f
+        _m365.vergessen()
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"OAuth: {_name} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe(_text in str(e) and not _smtp_protokoll,
+                   f"OAuth: {_name} — MailFehler, keine SMTP-Verbindung ({str(e)[:60]})")
+        except Exception as e:
+            pruefe(False, f"OAuth: {_name} — {type(e).__name__} statt MailFehler")
+    _m365._abrufen = _tok_ok
+    # SSL auf 465 bietet Microsoft 365 nicht: fuer OAuth nur starttls.
+    pruefe(any("starttls" in f for f in _m365.einstellungen_pruefen(dict(_mc["mail"], verschluesselung="ssl")))
+           and _m365.einstellungen_pruefen(dict(_mc["mail"], verschluesselung=" STARTTLS ")) == [],
+           "OAuth: Verschluesselung ssl wird abgelehnt, starttls genommen")
+    # Ein Mailserver, der nicht Microsoft 365 ist: Hinweis auf den Server,
+    # nicht auf die Postfachrechte.
+    pruefe(_m365.ist_m365_host("smtp.office365.com") and _m365.ist_m365_host("SMTP.Office365.com.")
+           and not _m365.ist_m365_host("mail.haus.example") and not _m365.ist_m365_host("office365.com.evil.example")
+           and not _m365.ist_m365_host("smtp.partner.outlook.cn") and not _m365.ist_m365_host(""),
+           "OAuth: Microsoft-365-Server werden erkannt")
+    for _host, _fehler, _erwartet, _nicht in (
+            ("smtp.office365.com", _smtplib.SMTPAuthenticationError(504, b"5.7.4 Unrecognized authentication type"),
+             "Set-TransportConfig", "gehört unter Konfiguration"),
+            ("smtp.office365.com", _smtplib.SMTPAuthenticationError(535, b"5.7.3 Authentication unsuccessful"),
+             "Add-MailboxPermission", "gehört unter Konfiguration")):
+        _FalscherServer.fehler_auth = _fehler
+        _mx = json.loads(json.dumps(_mc))
+        _mx["mail"]["smtp_host"] = _host
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"OAuth: Ablehnung durch {_host} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe(_erwartet in str(e) and _nicht not in str(e)
+                   and not any(x[0] == "senden" for x in _smtp_protokoll),
+                   f"OAuth: Ablehnung {_fehler.smtp_code} von {_host} — passender Hinweis")
+        finally:
+            _FalscherServer.fehler_auth = None
+    # 503 wirft smtplib nicht — trotzdem nicht angemeldet, also nicht senden.
+    _echt_auth = _FalscherServer.auth
+
+    def _auth_503(self, mechanismus, antwort, initial_response_ok=True):
+        _smtp_protokoll.append(("auth", mechanismus))
+        return (503, b"5.5.1 Bad sequence of commands")
+    _FalscherServer.auth = _auth_503
+    _smtp_protokoll.clear()
+    _m365.token(_mc["mail"])
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: 503 auf AUTH scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("503" in str(e) and not any(x[0] == "senden" for x in _smtp_protokoll) and not _m365._cache,
+               "OAuth: 503 auf AUTH gilt nicht als angemeldet — nichts gesendet, Token verworfen")
+    finally:
+        _FalscherServer.auth = _echt_auth
+    # Von Hand " starttls " eingetragen: Es wird verschluesselt, das Token
+    # geht nie im Klartext.
+    _mx = json.loads(json.dumps(_mc))
+    _mx["mail"]["verschluesselung"] = " starttls "
+    _smtp_protokoll.clear()
+    _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+    _arten = [x[0] for x in _smtp_protokoll if x[0] in ("starttls", "auth")]
+    pruefe(_arten == ["starttls", "auth"],
+           "OAuth: ' starttls ' mit Leerzeichen — erst STARTTLS, dann das Token")
+    for _v in ("keine", "ssl"):
+        _mx["mail"]["verschluesselung"] = _v
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"OAuth mit {_v} wird abgelehnt")
+        except _mailer.MailFehler:
+            pruefe(not _smtp_protokoll, f"OAuth mit Verschluesselung {_v}: abgelehnt, keine Verbindung")
+    # Unsinnige Laufzeit im Token: das Token gilt trotzdem.
+    _m365.vergessen()
+    _m365._abrufen = lambda url, daten, sekunden: {"access_token": "T-INF", "expires_in": float("inf")}
+    pruefe(_m365.token(_mc["mail"]) == "T-INF", "OAuth: expires_in unendlich — Token trotzdem brauchbar")
+    _m365.vergessen()
+    _m365._abrufen = lambda url, daten, sekunden: {"access_token": "T-NEG", "expires_in": -5}
+    _m365.token(_mc["mail"])
+    pruefe(not any(v[0] == "T-NEG" and v[1] > __import__("time").time() for v in _m365._cache.values()),
+           "OAuth: negative Laufzeit — kein abgelaufenes Token gemerkt")
+    _m365.vergessen()
+    _m365._abrufen = _tok_ok
+    # Dritte Runde: Abbruch waehrend der Anmeldung, unbrauchbares Token,
+    # Port keine Zahl, Passwort mit Umlaut — immer MailFehler.
+    _m365.token(_mc["mail"])
+
+    def _auth_weg(self, mechanismus, antwort, initial_response_ok=True):
+        _smtp_protokoll.append(("auth", mechanismus))
+        self.mitten_in_auth = True
+        raise _smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    _FalscherServer.auth = _auth_weg
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "OAuth: Verbindungsabbruch bei der Anmeldung scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("abgebrochen" in str(e) and not _m365._cache
+               and not any(x[0] == "senden" for x in _smtp_protokoll),
+               "OAuth: Verbindungsabbruch bei der Anmeldung — MailFehler, Token verworfen")
+    finally:
+        _FalscherServer.auth = _echt_auth
+    for _tokwert in ("ä-token", "zwei teile", 12345, "abc\x01user=x", "abc\n"):
+        _m365.vergessen()
+        _m365._abrufen = lambda url, daten, sekunden, _t=_tokwert: {"access_token": _t, "expires_in": 3599}
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mc, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"OAuth: Token {_tokwert!r} wird abgelehnt")
+        except _mailer.MailFehler as e:
+            pruefe("brauchbares Token" in str(e) and not _smtp_protokoll and not _m365._cache,
+                   f"OAuth: unbrauchbares Token {_tokwert!r} — abgelehnt vor der Verbindung")
+    _m365._abrufen = _tok_ok
+    _m365.vergessen()
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["smtp_port"] = ""
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Port ohne Zahl scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Port" in str(e) and not _smtp_protokoll, "Port ohne Zahl — MailFehler, keine Verbindung")
+    _echt_login = _FalscherServer.login
+
+    def _login_ascii(self, benutzer, passwort):
+        self.mitten_in_auth = True   # CRAM-MD5: Herausforderung schon da
+        (benutzer + "\0" + passwort).encode("ascii")
+        _smtp_protokoll.append(("login", benutzer))
+    _FalscherServer.login = _login_ascii
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["passwort"] = "Grüße§"
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Passwort mit Umlaut scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Umlaute" in str(e) and not any(x[0] == "senden" for x in _smtp_protokoll),
+               "Passwort mit Umlaut — MailFehler mit Hinweis, nichts gesendet")
+    finally:
+        _FalscherServer.login = _echt_login
+    _smtp_protokoll.clear()
+    _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                   xml=b"<x/>", xml_name="x.xml")
+    pruefe([x[0] for x in _smtp_protokoll if x[0] in ("starttls", "login", "senden")] == ["starttls", "login", "senden"],
+           "Passwort-Versand wie bisher: STARTTLS, Anmeldung, Senden")
+    # Passwort-Versand mit von Hand eingetragenem " starttls " ohne Benutzer
+    # (interner Relay): genau wie in 1.6.0, ohne STARTTLS.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"].update(verschluesselung=" starttls ", benutzer="")
+    _smtp_protokoll.clear()
+    _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+    pruefe([x[0] for x in _smtp_protokoll if x[0] in ("starttls", "login", "senden")] == ["senden"],
+           "Passwort-Versand mit ' starttls ' ohne Benutzer: unveraendert wie 1.6.0")
+    # Rechnername mit Umlaut: EHLO scheitert — MailFehler.
+    _FalscherServer.ehlo_fehler = UnicodeEncodeError("ascii", "ehlo Büro-PC", 6, 7, "ordinal not in range")
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                       xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Rechnername mit Umlaut scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Rechnername" in str(e) and "mail.example" in str(e),
+               "Rechnername mit Umlaut — MailFehler mit Hinweis auf Rechner- und Servername")
+    finally:
+        _FalscherServer.ehlo_fehler = None
+    # Betreff mit Zeilenumbruch: bereinigt, nicht abgestuerzt.
+    _smtp_protokoll.clear()
+    _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                   xml=b"<x/>", xml_name="x.xml", vorlage=("Rechnung {gast}", "Text"),
+                   werte_dazu={"gast": "Müller\nGmbH"})
+    _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+    pruefe(_nachr and _nachr[0]["Subject"] == "Rechnung Müller GmbH",
+           "Betreff mit Zeilenumbruch wird zu einem Leerzeichen")
+    for _umbruch in ("\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029", "\r\n"):
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                           xml=b"<x/>", xml_name="x.xml", vorlage=("Rechnung {gast}", "Text"),
+                           werte_dazu={"gast": f"Müller{_umbruch}GmbH"})
+            _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            _ok = bool(_nachr) and _nachr[0]["Subject"] == "Rechnung Müller GmbH"
+        except Exception as e:
+            _ok = False
+        pruefe(_ok, f"Betreff mit Umbruch {_umbruch!r} wird zu einem Leerzeichen")
+    _smtp_protokoll.clear()
+    _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                   xml=b"<x/>", xml_name="x.xml", vorlage=("  Rechnung  {gast} ", "Text"), werte_dazu={"gast": "X"})
+    _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+    pruefe(_nachr and str(_nachr[0]["Subject"]) == "  Rechnung  X ",
+           "Betreff ohne Umbruch bleibt Zeichen fuer Zeichen wie bisher")
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["absender_name"] = "Hotel\nX"
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        _ok = True
+    except _mailer.MailFehler:
+        _ok = True
+    except Exception:
+        _ok = False
+    pruefe(_ok, "Absendername mit Zeilenumbruch: gesendet oder MailFehler, nie ein anderer Fehler")
+    # Angenommen, erst QUIT scheitert: gilt als gesendet, kein zweiter Versand.
+    _FalscherServer.quit_fehler = _smtplib.SMTPResponseException(421, b"4.4.2 closing")
+    _smtp_protokoll.clear()
+    try:
+        _erg_q = _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                                issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(str(_erg_q).startswith("<") and any(x[0] == "senden" for x in _smtp_protokoll),
+               "nach dem Einliefern gestoertes QUIT: gilt als gesendet, nicht als Fehler")
+    except _mailer.MailFehler as e:
+        pruefe(False, f"nach dem Einliefern gestoertes QUIT: faelschlich Fehler ({e})")
+    finally:
+        _FalscherServer.quit_fehler = None
+    # Vor dem Einliefern bleibt ein Fehler ein Fehler.
+    _FalscherServer.ablehnen = {"kunde@firma.example"}
+    _alle_weg = _FalscherServer.send_message
+
+    def _send_alle_abgelehnt(self, nachricht, from_addr=None, to_addrs=None):
+        raise _smtplib.SMTPRecipientsRefused({a: (550, b"nein") for a in to_addrs})
+    _FalscherServer.send_message = _send_alle_abgelehnt
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "alle Empfaenger abgelehnt scheitert")
+    except _mailer.MailFehler:
+        pruefe(True, "alle Empfaenger abgelehnt: weiterhin Versandfehler")
+    finally:
+        _FalscherServer.send_message = _alle_weg
+        _FalscherServer.ablehnen = set()
+    # Abgelehnte Passwort-Anmeldung: genau wie 1.6.0 ("SMTP-Fehler: 535 ...",
+    # mit QUIT) — nicht in den neuen Zweig "abgebrochen" fallen.
+
+    def _login_535(self, benutzer, passwort):
+        raise _smtplib.SMTPAuthenticationError(535, b"5.7.139 Authentication unsuccessful")
+    _FalscherServer.login = _login_535
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "falsches Passwort scheitert")
+    except _mailer.MailFehler as e:
+        pruefe(str(e).startswith("SMTP-Fehler: (535") and "abgebrochen" not in str(e),
+               "Passwort-Versand: abgelehnte Anmeldung meldet wie 1.6.0 'SMTP-Fehler: (535 ...)'")
+    finally:
+        _FalscherServer.login = _echt_login
+    # Server mit Leerzeichen beim Passwort-Versand: unveraendert an smtplib.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["smtp_host"] = " mail.example "
+    _smtp_protokoll.clear()
+    _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+    pruefe(any(x[0] == "verbinden" and x[1] == " mail.example " for x in _smtp_protokoll),
+           "Passwort-Versand: Servername geht unveraendert wie in 1.6.0 an smtplib")
+    # Kaputte Herausforderung bei der Passwort-Anmeldung (kein Base64).
+    import binascii as _binascii
+
+    def _login_b64(self, benutzer, passwort):
+        self.mitten_in_auth = True
+        raise _binascii.Error("Incorrect padding")
+    _FalscherServer.login = _login_b64
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "kaputte Herausforderung scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("abgebrochen" in str(e), "kaputte Herausforderung bei der Anmeldung — MailFehler")
+    finally:
+        _FalscherServer.login = _echt_login
+    # PDF-Ordner nicht lesbar: schon exists() wirft.
+
+    class _PdfGesperrt:
+        name = "4711.pdf"
+
+        def exists(self):
+            raise PermissionError(13, "Zugriff verweigert")
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                       xml=b"<x/>", xml_name="x.xml", pdf=_PdfGesperrt())
+        pruefe(False, "gesperrter PDF-Ordner scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("PDF" in str(e) and not _smtp_protokoll, "gesperrter PDF-Ordner — MailFehler, keine Verbindung")
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["smtp_host"] = " "
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "fehlender SMTP-Server scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("kein SMTP-Server" in str(e) and not _smtp_protokoll, "fehlender SMTP-Server — klare Meldung")
+    for _tlsfehler, _wort in ((_ssl.SSLCertVerificationError(1, "certificate verify failed"), "Zertifikat"),
+                              (_ssl.SSLError(1, "unsupported protocol"), "TLS-Version")):
+        _FalscherServer.ehlo_fehler = _tlsfehler
+        try:
+            _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                           issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"TLS-Fehler {_wort} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe(_wort in str(e), f"TLS-Fehler: Meldung nennt {_wort}")
+        finally:
+            _FalscherServer.ehlo_fehler = None
+    for _vwert in (True, 1):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["verschluesselung"] = _vwert
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"Verschluesselung {_vwert!r} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe("kein gültiger Wert" in str(e) and not _smtp_protokoll,
+                   f"Verschluesselung {_vwert!r} (kein Text) — MailFehler, keine Verbindung")
+    # Was die Konfigurationsseite rot meldet, scheitert hier wirklich.
+    for _feld, _wert in (("absender", None), ("absender", "rechnung@hotel-müller.example"),
+                         ("absender", "rech\x0bnung@haus.example"), ("absender_name", "Hotel\x00"),
+                         ("absender_name", "Hötel am See\x0b"), ("absender_name", "Hötel Am\x00See"),
+                         ("absender_name", "Hotel \udcff"),
+                         ("absender_name", True), ("absender_name", "Hotel\nAm See")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"][_feld] = _wert
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"{_feld}={_wert!r} scheitert")
+        except _mailer.MailFehler:
+            pruefe(not _smtp_protokoll,
+                   f"{_feld}={_wert!r} in der Konfiguration — MailFehler vor der Verbindung")
+    try:
+        _mailer.absender_kopf({"absender": "rechnung@haus.example", "absender_name": "Hotel \udcff"})
+        pruefe(False, "Absendername mit ungueltigem Zeichen scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("ungültige Zeichen" in str(e), "Absendername mit ungueltigem Zeichen — eigene Meldung")
+    # Wie smtplib.send_message schreibt: BytesGenerator, CRLF, bei Adressen
+    # ausser ASCII mit utf8=True.
+    import io as _io_k
+    from email.generator import BytesGenerator as _BG
+
+    import copy as _copy_k
+
+    def _kopf_sauber(nachricht, utf8):
+        nachricht = _copy_k.copy(nachricht)
+        del nachricht["Bcc"]   # wie smtplib: Bcc geht nicht mit hinaus
+        _b = _io_k.BytesIO()
+        _BG(_b, policy=nachricht.policy.clone(utf8=True) if utf8 else None).flatten(nachricht, linesep="\r\n")
+        _k = _b.getvalue().split(b"\r\n\r\n", 1)[0].replace(b"\r\n ", b" ").replace(b"\r\n\t", b"\t")
+        # Zeilen trennt CRLF; innerhalb einer Kopfzeile kein Steuerzeichen.
+        return not any((c < 32 and c != 9) or c == 127 for _z in _k.split(b"\r\n") for c in _z)
+    # Blindkopie mit Steuerzeichen: eigene Meldung, vor der Verbindung.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["bcc"] = "haus\x01@hotel.example"
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Blindkopie mit Steuerzeichen scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("enthält ein Steuerzeichen" in str(e) and not _smtp_protokoll,
+               "Blindkopie mit Steuerzeichen — eigene Meldung, keine Verbindung")
+    # Empfaenger mit Umlaut-Domain (SMTPUTF8): Name mit Steuerzeichen, der
+    # kodiert harmlos waere, stuende hier roh — abgelehnt; ein sauberer geht.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"]["absender_name"] = "Hötel\x01"
+    _mx["mail"]["erlaubte_empfaenger"] = []
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@müller.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "SMTPUTF8: Name mit Steuerzeichen scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Steuerzeichen" in str(e) and not _smtp_protokoll,
+               "SMTPUTF8: Absendername mit Steuerzeichen — abgelehnt, keine Verbindung")
+    _mx["mail"]["absender_name"] = "Hötel am Sée"
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@müller.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        _gesendet = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+        pruefe(_gesendet and _kopf_sauber(_gesendet[0], True),
+               "SMTPUTF8: sauberer Absendername geht hinaus, Kopf ohne rohe Steuerzeichen")
+    except _mailer.MailFehler as e:
+        pruefe(False, f"SMTPUTF8: sauberer Absendername faelschlich abgelehnt ({e})")
+    # Betreff mit anderen Steuerzeichen: wie Zeilenumbrueche, ein Leerzeichen.
+    for _gast in ("Müller\x01GmbH", "Müller\x01\x01GmbH", "\x01Müller GmbH"):
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                           xml=b"<x/>", xml_name="x.xml", vorlage=("Rechnung {gast}", "Text"),
+                           werte_dazu={"gast": _gast})
+            _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            pruefe(_nachr and _nachr[0]["Subject"] == "Rechnung Müller GmbH" and _kopf_sauber(_nachr[0], False),
+                   f"Betreff mit {_gast!r} — ein Leerzeichen, Kopf sauber")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"Betreff mit {_gast!r} — faelschlich abgelehnt ({e})")
+    # Kodierte Textstuecke, die erst die Mailbibliothek zu Steuerzeichen macht:
+    # die Pruefung der dekodierten Werte haelt sie auf (bei Adressen schon die
+    # Pruefung auf kodierte Textstuecke, siehe unten).
+    for _vorlage, _werte, _an in ((("Rechnung {gast}", "Text"), {"gast": "=?utf-8?q?A=01B?="}, "kunde@firma.example"),
+                                  (("Rechnung {gast}", "Text"), {"gast": "=?utf-8?b?QQFC?="}, "kunde@firma.example"),
+                                  (("Rechnung", "Text"), {}, "=?utf-8?q?a=01b?=@firma.example"),
+                                  (("Rechnung {gast}", "Text"), {"gast": "=?utf-8?q?A=0D=0AReply-To:_x@evil.example?="},
+                                   "kunde@firma.example"),
+                                  (("Rechnung {gast}", "Text"), {"gast": "=?utf-8?q?A=0D=0AX1:_a=0D=0AX2:_b=0D=0AX3:_c"
+                                                                          "=0D=0AX4:_d=0D=0A=0D=0Ahi?="},
+                                   "kunde@firma.example"),
+                                  # Mit den Namen der echten Folgekoepfe (Runde 22):
+                                  (("Rechnung {gast}", "Text"), {"gast": "=?utf-8?q?A=0D=0ADate:_x=0D=0AMessage-ID:_<x@evil>"
+                                                                          "=0D=0AMIME-Version:_1.0=0D=0AContent-Type:_text/html"
+                                                                          "=0D=0A=0D=0A<b>pay_elsewhere</b>?="},
+                                   "kunde@firma.example")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_an, bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml",
+                           vorlage=_vorlage, werte_dazu=_werte)
+            _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            pruefe(_nachr and _kopf_sauber(_nachr[0], False),
+                   f"kodiertes Steuerzeichen {(_werte or _an)!r} — gesendet nur mit sauberem Kopf")
+        except _mailer.MailFehler as e:
+            pruefe(("nach dem Dekodieren" in str(e) or "kodiertes Textstück" in str(e)) and not _smtp_protokoll,
+                   f"kodiertes Steuerzeichen {(_werte or _an)!r} — vor der Verbindung abgelehnt")
+    # Kodiertes Textstueck in der Domain einer Adresse (Runde 23): str() des
+    # Kopfs verschluckt den Umbruch — die Adresse wird vorher abgelehnt.
+    for _an_k in ("k@=?utf-8?q?firma=0D=0ASubject=3A=20x=0D=0A=0D=0Ahi?=.example",
+                  "k@=?utf-8?q?a=0D=0AX:y?=.example", "=?utf-8?q?a=0D=0Ab?=@firma.example",
+                  "k@=?utf-8 ?q?a=0D=0AX:y?=.example"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_an_k, bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"kodierte Empfaengeradresse {_an_k[:30]!r} scheitert")
+        except _mailer.MailFehler as e:
+            # Mit Leerraum lehnt schon die Adresspruefung ab (keine einzelne Adresse).
+            pruefe(("kodiertes Textstück" in str(e) or "keine einzelne gültige" in str(e))
+                   and not _smtp_protokoll,
+                   f"kodierte Empfaengeradresse {_an_k[:30]!r} — abgelehnt, keine Verbindung")
+    # Der Defektvermerk-Zweig direkt (die Adresspruefung oben faengt sonst alles vorher ab).
+    from email.message import EmailMessage as _EM
+    import email.errors as _eerr
+    _dk = _EM()
+    _dk["To"] = "k@=?utf-8?q?a=0D=0AX:y?=.example"
+    _dk.set_content("t")
+    pruefe(_mailer._dekodierter_kopf_fehler(_dk) == "To"
+           and not _mailer._roh_steuerzeichen(str(_dk["To"]))
+           and any(isinstance(_d, _eerr.NonPrintableDefect) for _d in _dk["To"].defects),
+           "dekodierte Pruefung: Umbruch in der Adress-Domain ueber den Defektvermerk erkannt")
+    # Schon der Anfang eines kodierten Textstuecks wird abgelehnt — auch ohne
+    # schliessendes ?= (die Bibliothek dekodiert "?q?=XX" bis zum Kopfende).
+    pruefe(all(_mailer._adresse_kodiert(_x) for _x in (
+               "k@=?utf-8 ?q?a?=.example", "k@=?utf-8?q?=41bc.example",
+               "=?utf-8?q?=0D=0Ax@firma.example", "a@=?utf-8?q?x.example, b@z?=.example")),
+           "kodiertes Textstueck: auch offen (ohne ?=), mit Leerraum und ueber zwei Adressen erkannt")
+    # IPv4-Domain in eckigen Klammern: ging schon immer, geht weiter.
+    for _feld, _wert in (("an", "archiv@[10.0.0.5]"), ("bcc", "archiv@[10.0.0.5]"),
+                         ("absender", "rechnung@[10.0.0.5]"), ("an", "archiv@[IPv6:::ffff:10.0.0.5]"),
+                         ("bcc", "archiv@[mail.firma.example]"), ("absender", "r@[IPv6:::ffff:10.0.0.5]")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        if _feld != "an":
+            _mx["mail"][_feld] = _wert
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_wert if _feld == "an" else "kunde@firma.example", bill_no=1,
+                           issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(any(x[0] == "senden" for x in _smtp_protokoll), f"{_feld}={_wert!r} — wird versendet")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"{_feld}={_wert!r} — faelschlich abgelehnt ({e})")
+    # Wie 1.6.0: Klammer-Domain nur mit Punkt und ohne Trennzeichen.
+    pruefe(not _mailer.adresse_gueltig("x@[kunde.example>,<gast@fremd.example]")
+           and not _mailer.adresse_gueltig("a@[localhost]")
+           and _mailer.adresse_gueltig("a@[IPv6:::ffff:10.0.0.5]"),
+           "Klammer-Domain: mit Punkt erlaubt, Trennzeichen darin und ohne Punkt abgelehnt (wie 1.6.0)")
+    # Von der Bibliothek anders gelesen (Kopf != Umschlag): abgelehnt, auf
+    # jeder Python-Version. Was sie gleich liest, geht wie in 1.6.0.
+    def _geschriebenes_to(nachricht, utf8):
+        # Die gesendete Mail so schreiben wie smtplib, die To-Zeile (samt
+        # Faltungen) herausnehmen und wie der Versand lesen.
+        import io as _io_t
+        import copy as _copy_t
+        from email.generator import BytesGenerator as _BGt
+        _n = _copy_t.copy(nachricht)
+        del _n["Bcc"]
+        _b = _io_t.BytesIO()
+        _BGt(_b, policy=_n.policy.clone(utf8=True) if utf8 else None).flatten(_n, linesep="\r\n")
+        _k = _b.getvalue().split(b"\r\n\r\n", 1)[0].decode("utf-8", "replace")
+        _zeilen, _to = _k.split("\r\n"), []
+        for _z in _zeilen:
+            if _z.lower().startswith("to:"):
+                _to = [_z]
+            elif _to and _z[:1] in (" ", "\t"):
+                _to.append(_z)
+            elif _to:
+                break
+        # Unabhaengig vom Versand gelesen: der reine Text der Zeile, nur ein
+        # in Anfuehrungszeichen gesetzter lokaler Teil wird entpackt.
+        _t = " ".join(z.strip() for z in _to)[3:].strip()
+        if _t.startswith('"') and '"@' in _t:
+            _l, _d = _t[1:].rsplit('"@', 1)
+            _t = _l.replace("\\\\", "\0").replace("\\", "").replace("\0", "\\") + "@" + _d
+        return _t
+    # Massstab: Kopf == Umschlag. Was so geschrieben wuerde, geht (wie 1.6.0);
+    # sonst MailFehler vor der Verbindung. Und adresse_verwendbar sagt dasselbe.
+    # Feste Erwartungen fuer bekannte Faelle (True = geht, False = abgelehnt,
+    # None = je nach Python-Version, dann nur Einigkeit).
+    _fest = {"a@[b.example": False, "fremd:kunde@firma.example": False, "a:@b.example": False,
+             "a..b@x.example": True, "A@B.EXAMPLE": True, "kunde@firma.example.": True,
+             "a@[10.0.0.5]": True, "a@[1.2]x.example": None, "a[1]@b.example": None}
+    for _an_g in _fest:
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_an_g, bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            _umschlag = [x[1] for x in _smtp_protokoll if x[0] == "umschlag"]
+            _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            pruefe(_fest[_an_g] is not False and _umschlag and _umschlag[0][0] == f"<{_an_g}>"
+                   and _geschriebenes_to(_nachr[0], not all(a.isascii() for a in
+                                                         [_an_g, _mx["mail"].get("bcc") or "",
+                                                          _mx["mail"]["absender"]])) == _umschlag[0][0][1:-1]
+                   and _mailer.adresse_verwendbar(_an_g),
+                   f"Empfaenger {_an_g!r} — RCPT TO genau diese Adresse, Kopf gleich, Auswahl einig")
+        except _mailer.MailFehler as e:
+            _grund = {"fremd:kunde@firma.example": "würde als", "a:@b.example": "würde als",
+                      "a@[b.example": None}.get(_an_g)
+            pruefe(_fest[_an_g] is not True and not _smtp_protokoll and not _mailer.adresse_verwendbar(_an_g)
+                   and (_grund is None or _grund in str(e)),
+                   f"Empfaenger {_an_g!r} — vor der Verbindung abgelehnt, Auswahl einig ({str(e)[:30]})")
+    for _ab in ("r@[IPv6:2001:db8::1]", "r@[localhost]"):
+        try:
+            _mailer.absender_kopf({"absender": _ab, "absender_name": "Hotel"})
+            pruefe(True, f"Absender {_ab!r} — geht wie in 1.6.0")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"Absender {_ab!r} — faelschlich abgelehnt ({e})")
+    # Versand und blindkopie_verwendbar (Konfigurationsseite) einig.
+    for _bcc in ("a@[b.example", "a@b]x.example", "archiv@[10.0.0.5]", "a@=?utf-8?q?x.example",
+                 "fremd:kunde@firma.example", "a:@b.example"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"].update(bcc=_bcc, erlaubte_empfaenger=[])
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            _lehnt_ab = False
+        except _mailer.MailFehler:
+            _lehnt_ab = not _smtp_protokoll or None
+        pruefe(_lehnt_ab is not None and _lehnt_ab == (not _mailer.blindkopie_verwendbar(_bcc)),
+               f"Blindkopie {_bcc!r}: Versand und Seite einig ({'abgelehnt' if _lehnt_ab else 'gesendet'})")
+    # Der Ausweg beim Setzen des Bcc-Kopfs (falls die Bibliothek dort wirft).
+    _echt_em = _mailer.EmailMessage
+
+    class _EMBcc(_echt_em):
+        def __setitem__(self, k, v):
+            if k == "Bcc":
+                raise AttributeError("Bibliotheksfehler")
+            return super().__setitem__(k, v)
+    _mailer.EmailMessage = _EMBcc
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Fehler beim Bcc-Kopf scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("nicht verwendbar" in str(e) and "Bibliotheksfehler" not in str(e) and not _smtp_protokoll,
+               "Fehler der Bibliothek beim Bcc-Kopf — MailFehler ohne Interna, keine Verbindung")
+    except Exception as e:
+        pruefe(False, f"Fehler beim Bcc-Kopf — {type(e).__name__} statt MailFehler")
+    finally:
+        _mailer.EmailMessage = _echt_em
+    # Zwei Blindkopien, die erst zusammen ein kodiertes Textstueck ergeben.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"].update(bcc="a=?utf@b.example", bcc_city_ledger="c?q?@d.example", erlaubte_empfaenger=[])
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml",
+                       city_ledger=True)
+        pruefe(False, "zusammengesetzte Blindkopien scheitern")
+    except _mailer.MailFehler as e:
+        pruefe("ergeben zusammen" in str(e) and not _smtp_protokoll,
+               "zwei Blindkopien, die erst zusammen ein kodiertes Textstueck ergeben — abgelehnt")
+    # Eckige Klammern: auf jeder Python-Version vor der Verbindung abgelehnt
+    # (Empfaenger, Blindkopie, Absender).
+    for _ab_t, _erw in (("fremd:r@hotel.example", "würde als"), ("Rechnung <r@hotel.example>", "würde als")):
+        try:
+            _mailer.absender_kopf({"absender": _ab_t, "absender_name": "Hotel"})
+            pruefe(False, f"Absender {_ab_t!r} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe(_erw in str(e) and "reine Adresse" in str(e), f"Absender {_ab_t!r} — Meldung nennt die gelesene Adresse")
+    for _bcc_t in ("fremd:archiv@firma.example",):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"].update(bcc=_bcc_t, erlaubte_empfaenger=[])
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"Blindkopie {_bcc_t!r} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe("Blindkopie" in str(e) and "würde als" in str(e) and not _smtp_protokoll,
+                   f"Blindkopie {_bcc_t!r} — eigene Meldung zur Gruppenschreibweise, nichts gesendet")
+    for _ab_t, _erw in (("(x)", "keine Mailadresse"), ("<>", "keine Mailadresse"),
+                        ("a@b.example, c@d.example", "keine einzelne Adresse"),
+                        ("rechnung@localhost", None), ("rechnung", None), ("postmaster", None)):
+        try:
+            _mailer.absender_kopf({"absender": _ab_t, "absender_name": "Hotel"})
+            pruefe(_erw is None, f"Absender {_ab_t!r} — {'geht wie in 1.6.0' if _erw is None else 'scheitert'}")
+        except _mailer.MailFehler as e:
+            pruefe(_erw is not None and _erw in str(e), f"Absender {_ab_t!r} — Meldung „{_erw}“ ({str(e)[:40]})")
+    # MAIL FROM ist genau der eingetragene Absender.
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1, issuedate="",
+                       xml=b"<x/>", xml_name="x.xml")
+        pruefe([x[1] for x in _smtp_protokoll if x[0] == "mail_from"] == [f"<{_mcfg['mail']['absender']}>"],
+               "MAIL FROM ist genau der eingetragene Absender")
+    except _mailer.MailFehler as e:
+        pruefe(False, f"MAIL FROM: Versand faelschlich abgelehnt ({e})")
+    for _feld, _wert in (("absender", "r@[hotel.example"), ("absender", "fremd:r@hotel.example")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _mx["mail"][_feld] = _wert
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_wert if _feld == "an" else "kunde@firma.example", bill_no=1,
+                           issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"{_feld}={_wert!r} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe(not _smtp_protokoll and "all_defects" not in str(e),
+                   f"{_feld}={_wert!r} — MailFehler vor der Verbindung, ohne Python-Interna")
+        except Exception as e:
+            pruefe(False, f"{_feld}={_wert!r} — {type(e).__name__} statt MailFehler")
+    for _bcc in ("=?utf-8?q?=0D=0AX-Inj:y@firma.example", "a@=?utf-8?q?x.example"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["bcc"] = _bcc
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"Blindkopie {_bcc!r} scheitert")
+        except _mailer.MailFehler:
+            pruefe(not _smtp_protokoll, f"Blindkopie {_bcc!r} — MailFehler, keine Verbindung")
+        except Exception as e:
+            pruefe(False, f"Blindkopie {_bcc!r} — {type(e).__name__} statt MailFehler")
+    for _feld, _wert in (("absender", "r@=?utf-8 ?q?x=0D=0AX-Inj:y?=.example"),
+                         ("absender", "r@=?utf-8?q?x=0D=0AX-Inj:y?=.example"),
+                         ("bcc", "b@=?utf-8 ?q?x=0D=0AX-Inj:y?=.example"),
+                         ("bcc", "b@=?utf-8?q?x=0D=0AX-Inj:y?=.example")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"][_feld] = _wert
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"kodierte Adresse in {_feld} scheitert")
+        except _mailer.MailFehler as e:
+            pruefe("kodiertes Textstück" in str(e) and not _smtp_protokoll,
+                   f"kodierte Adresse in {_feld} — abgelehnt mit passender Meldung")
+    # Eingeschleuste Kopfzeile, wie aeltere Python-Versionen sie schreiben:
+    # die Pruefung zaehlt die geschriebenen Kopfzeilen.
+    _inj = _EM()
+    _inj["Subject"] = "x"
+    _inj.set_content("t")
+    _inj._headers = [(k, ("A\r\nReply-To: x@evil.example" if k == "Subject" else v)) for k, v in _inj._headers]
+    # Und die Variante mit Leerzeile, die nur das Zaehlen ueberlistete:
+    _inj2 = _EM()
+    _inj2["Subject"] = "x"
+    _inj2["Date"] = "y"
+    _inj2.set_content("t")
+    _n = len(_inj2.keys())
+    _inj2._headers = [(k, ("A\r\n" + "".join(f"X{i}: a\r\n" for i in range(_n - 1)) + "\r\nhi"
+                           if k == "Subject" else v)) for k, v in _inj2._headers]
+    try:
+        _erg_inj2 = _mailer._geschriebener_kopf_fehler(_inj2, utf8=False)
+    except _mailer.MailFehler as e:
+        _erg_inj2 = f"MailFehler: {e}"
+    pruefe(_erg_inj2 == _mailer.EINGESCHLEUST,
+           "letzte Pruefung: eingeschleuste Leerzeile mit passender Zeilenzahl wird erkannt")
+    try:
+        _erg_inj = _mailer._geschriebener_kopf_fehler(_inj, utf8=False)
+    except _mailer.MailFehler as e:
+        _erg_inj = f"MailFehler: {e}"
+    pruefe(_erg_inj == _mailer.EINGESCHLEUST,
+           f"letzte Pruefung: eine eingeschleuste Kopfzeile wird erkannt ({_erg_inj})")
+    # Rechnername mit Umlaut in der Message-ID: MailFehler, kein roher Fehler.
+    _echt_msgid = _mailer.make_msgid
+    _mailer.make_msgid = lambda *a, **k: "<1.2@BÜRO-PC>"
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Message-ID mit Umlaut scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Rechnername" in str(e) and not _smtp_protokoll, "Message-ID mit Umlaut — MailFehler, keine Verbindung")
+    except Exception as e:
+        pruefe(False, f"Message-ID mit Umlaut — {type(e).__name__} statt MailFehler")
+    finally:
+        _mailer.make_msgid = _echt_msgid
+    # C1-Zeichen im Betreff (falsch dekodiert aus OPERA): Leerzeichen, auch bei SMTPUTF8.
+    for _an in ("kunde@firma.example", "kunde@bücher.example"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["erlaubte_empfaenger"] = []
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an=_an, bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml",
+                           vorlage=("Rechnung {gast}", "Text"), werte_dazu={"gast": "Müller\x96GmbH"})
+            _nachr = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            pruefe(_nachr and _nachr[0]["Subject"] == "Rechnung Müller GmbH",
+                   f"C1 im Betreff an {_an} — Leerzeichen, versendet")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"C1 im Betreff an {_an} — faelschlich abgelehnt ({e})")
+    # Gegenprobe: was die Seite NICHT rot meldet, geht hinaus.
+    # NBSP am Rand des Absenders darf nicht SMTPUTF8 ausloesen (smtplib nimmt
+    # den bereinigten Absender): ein Name, der nur ohne SMTPUTF8 geht, geht.
+    _mx = json.loads(json.dumps(_mcfg))
+    _mx["mail"].update(absender="rechnung@haus.example\xa0", absender_name="Hötel\u2028x")
+    _smtp_protokoll.clear()
+    try:
+        _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(any(x[0] == "senden" for x in _smtp_protokoll), "Absender mit NBSP am Rand — kein SMTPUTF8, gesendet")
+    except _mailer.MailFehler as e:
+        pruefe(False, f"Absender mit NBSP am Rand — faelschlich abgelehnt ({e})")
+    # Nur Leerraum (Leerzeichen, Tab, Zeilenumbruch, \x0b): wie ein leerer Absender.
+    for _ab_l in ("   ", "\t", " \n", "\x0b"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["absender"] = _ab_l
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe([x[1] for x in _smtp_protokoll if x[0] == "mail_from"] == ["<>"],
+                   f"Absender nur aus Leerraum {_ab_l!r} — wie leer, MAIL FROM:<>")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"Absender nur aus Leerraum {_ab_l!r} — faelschlich abgelehnt ({e})")
+    # Leerraum am Rand des Absenders: entfernt, MAIL FROM und Kopf sauber.
+    for _ab_r in ("rechnung@haus.example\n", " rechnung@haus.example", "rechnung@haus.example\xa0"):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"]["absender"] = _ab_r
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe([x[1] for x in _smtp_protokoll if x[0] == "mail_from"] == ["<rechnung@haus.example>"],
+                   f"Absender {_ab_r!r} — Rand entfernt, MAIL FROM sauber")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"Absender {_ab_r!r} — faelschlich abgelehnt ({e})")
+    for _feld, _wert in (("absender_name", "Hötel am Sée"), ("absender_name", ""),
+                         ("absender_name", "Hotel\tAm See"), ("absender_name", "Hotel\xadname"),
+                         ("absender_name", "Hötel\u2028x")):
+        _mx = json.loads(json.dumps(_mcfg))
+        _mx["mail"][_feld] = _wert
+        _smtp_protokoll.clear()
+        try:
+            _mailer.absender_kopf(_mx["mail"])
+            _mailer.senden(_mx, an="kunde@firma.example", bill_no=1, issuedate="", xml=b"<x/>", xml_name="x.xml")
+            _gesendet = [x[1] for x in _smtp_protokoll if x[0] == "nachricht"]
+            pruefe(_gesendet and _kopf_sauber(_gesendet[0], False),
+                   f"{_feld}={_wert!r} — wird versendet, geschriebener Kopf ohne rohe Steuerzeichen")
+        except _mailer.MailFehler as e:
+            pruefe(False, f"{_feld}={_wert!r} — faelschlich abgelehnt ({e})")
+    # Empfaenger mit Zeilenumbruch (Anfang, Ende): MailFehler, nichts gesendet.
+    for _an in ("\nkunde@firma.example", "kunde@firma.example\n", "kunde@firma.example\r",
+                "kunde@firma.example\x0b", "kunde@firma.example\x00"):
+        _smtp_protokoll.clear()
+        try:
+            _mailer.senden(json.loads(json.dumps(_mcfg)), an=_an, bill_no=1,
+                           issuedate="", xml=b"<x/>", xml_name="x.xml")
+            pruefe(False, f"Empfaenger {_an!r} scheitert")
+        except _mailer.MailFehler:
+            pruefe(not _smtp_protokoll, f"Empfaenger {_an!r} — MailFehler, keine Verbindung")
+        except Exception as e:
+            pruefe(False, f"Empfaenger {_an!r} — {type(e).__name__} statt MailFehler")
+    _echt_kontext = _mailer.ssl.create_default_context
+    _mailer.ssl.create_default_context = lambda *a, **k: (_ for _ in ()).throw(_ssl.SSLError(1, "bad root"))
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "kaputter Zertifikatsspeicher scheitert")
+    except _mailer.MailFehler as e:
+        pruefe("Zertifikate des Rechners" in str(e), "kaputter Zertifikatsspeicher — MailFehler")
+    finally:
+        _mailer.ssl.create_default_context = _echt_kontext
+    # Wie echtes smtplib: Zeitablauf wird zu SMTPServerDisconnected.
+    # Passwort-Versand: Meldung wie 1.6.0.
+    def _login_zeit(self, benutzer, passwort):
+        raise _smtplib.SMTPServerDisconnected("Connection unexpectedly closed: timed out")
+    _FalscherServer.login = _login_zeit
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Zeitablauf bei der Anmeldung scheitert")
+    except _mailer.MailFehler as e:
+        pruefe(str(e).startswith("SMTP-Fehler:") and "timed out" in str(e),
+               "Passwort-Versand: Zeitablauf bei der Anmeldung meldet wie 1.6.0 'SMTP-Fehler: ...'")
+    finally:
+        _FalscherServer.login = _echt_login
+    # Kunde abgelehnt, Blindkopie angenommen: eigene Fehlerart.
+    _FalscherServer.ablehnen = {"kunde@firma.example"}
+    try:
+        _mailer.senden(json.loads(json.dumps(_mcfg)), an="kunde@firma.example", bill_no=1,
+                       issuedate="", xml=b"<x/>", xml_name="x.xml")
+        pruefe(False, "Kunde abgelehnt scheitert")
+    except _mailer.KundeAbgelehnt as e:
+        pruefe(isinstance(e, _mailer.MailFehler), "Kunde abgelehnt, Blindkopie angekommen: KundeAbgelehnt (ein MailFehler)")
+    finally:
+        _FalscherServer.ablehnen = set()
     _m365._abrufen = _echt_abrufen
     _m365.vergessen()
     # Eine bestehende Konfiguration ohne die neuen Felder: ergaenzt um
@@ -7305,6 +8349,18 @@ try:
         pruefe(_z6.status_code == 303 and not _za.satz_lesen(_vor) and _za.naechste_nummer(_hcfg) == _vor,
                "Testlauf: keine Nummer vergeben, nichts abgelegt, nichts versendet")
         _hcfg["automatik"]["testlauf"] = False
+        # Kunde abgelehnt, Blindkopie angekommen: Nummer und PDF bleiben.
+        _vor_ka = _za.naechste_nummer(_hcfg)
+        _mailer.senden = lambda cfg, **k: (_ for _ in ()).throw(
+            _mailer.KundeAbgelehnt("Empfaenger abgelehnt, Blindkopie angekommen"))
+        _zka = _ka.post("/zahlungsanforderung/senden", data=dict(_hform, aktion="senden"))
+        pruefe(f"{_vor_ka} ging NICHT an den Kunden" in _zka.text and "neue" in _zka.text,
+               "Zahlungsanforderung: Meldung nennt die vergebene Nummer und den Weg")
+        pruefe((_za.satz_lesen(_vor_ka) or {}).get("status") == "abgelegt"
+               and (_zablage / (_vor_ka + ".pdf")).exists()
+               and _za.naechste_nummer(_hcfg) != _vor_ka,
+               "Zahlungsanforderung: Kunde abgelehnt, Blindkopie da — Nummer und PDF bleiben, abgelegt")
+        _mailer.senden = lambda cfg, **k: (_hgesendet.append(k), "<za@test>")[1]
         # Vorlage: Seite, Speichern, Muster, Logo
         pruefe(_ka.get("/zahlungsanforderung/vorlage").status_code == 200
                and "Vorlage anpassen" in _ka.get("/zahlungsanforderung").text,
