@@ -538,6 +538,44 @@ und genau deshalb ist die Angabe dort wertvoll.
 
 ---
 
+## Registernummer und rechtliche Angaben des Hauses (BT-30, BT-33)
+
+Unter **Konfiguration → Haus** stehen zwei Felder, die nur von Hand gefüllt
+werden. Aus OPERA wird dafür nichts gelesen. Bleiben sie leer, fehlen die
+beiden Angaben in der XRechnung — so wie bis Version 1.6.
+
+- **Registernummer (BT-30):** nur Registerart und Nummer, etwa `HRB 12345`.
+  Erlaubt sind HRA, HRB, GnR (auch GenR geschrieben), GsR, PR und VR, dahinter wahlweise ein
+  Buchstabenzusatz des Gerichts (`HRB 12345 B`). Ein Eintrag in anderer
+  Form wird beim Speichern abgelehnt. Die Norm selbst schreibt kein Format
+  vor; die Prüfung verhindert, dass versehentlich die USt-IdNr. oder ein
+  Satz dort landet.
+- **Rechtliche Angaben (BT-33):** die Pflichtangaben für Geschäftsbriefe.
+  Eine Rechnung ist ein Geschäftsbrief, deshalb gehört hierhin, was je nach
+  Rechtsform vorgeschrieben ist:
+
+| Rechtsform | Vorschrift | Angaben in BT-33 (die eigene Registernummer steht in BT-30) |
+|---|---|---|
+| Einzelkaufmann (e. K.) | § 37a HGB | Firma mit „eingetragener Kaufmann“/„eingetragene Kauffrau“ oder „e. K.“, Ort der Handelsniederlassung, Registergericht |
+| OHG, KG, Partnerschaft | § 125 HGB, § 177a HGB, § 7 Abs. 5 PartGG | Rechtsform, Sitz, Registergericht. Ist kein persönlich haftender Gesellschafter eine natürliche Person (GmbH & Co. KG, UG & Co. KG): für jeden zusätzlich Firma, Rechtsform, Sitz, Registergericht, **dessen** Registernummer und die übrigen Angaben nach § 35a GmbHG bzw. § 80 AktG |
+| GmbH, UG (haftungsbeschränkt) | § 35a GmbHG | Rechtsform, Sitz, Registergericht, alle Geschäftsführer, ggf. Vorsitz des Aufsichtsrats |
+| AG | § 80 AktG | Rechtsform, Sitz, Registergericht, alle Vorstandsmitglieder (Vorsitz kennzeichnen), Vorsitz des Aufsichtsrats |
+| Genossenschaft (eG) | § 25a GenG | Rechtsform, Sitz, Registergericht, alle Vorstandsmitglieder, ggf. Vorsitz des Aufsichtsrats |
+
+Für andere Rechtsformen (eingetragene GbR, Verein) gelten eigene Regeln —
+im Zweifel die Steuerberatung fragen.
+
+Beispiel für eine GmbH & Co. KG: `Muster Hotel GmbH & Co. KG; Sitz: Musterstadt; Amtsgericht Musterstadt; persönlich haftende Gesellschafterin: Muster Verwaltungs GmbH; deren Sitz: Musterstadt; deren Registergericht: Amtsgericht Musterstadt HRB 4711; deren Geschäftsführerin: Erika Muster`.
+
+Beispiel: `Muster Hotelbetriebs GmbH; Sitz: Musterstadt; Amtsgericht Musterstadt; Geschäftsführer: Erika Muster, Max Muster`.
+Eine Zeile, Angaben mit „; “ getrennt, höchstens 500 Zeichen.
+
+**Die Firma selbst:** Als Verkäufer (BT-27) steht in der Rechnung der
+„Legal Owner“ des Resorts aus OPERA. Ist er dort nicht gepflegt, steht nur
+der Hotelname darin — dann gehört die volle Firma mit Rechtsform an den
+Anfang der rechtlichen Angaben, wie im Beispiel. Die USt-IdNr. (BT-31)
+steht schon in der Rechnung und muss nicht wiederholt werden.
+
 ## Name und USt-IdNr. des Käufers
 
 **Firmenname (BT-44/BT-45).** Die zweite und dritte Namenszeile des

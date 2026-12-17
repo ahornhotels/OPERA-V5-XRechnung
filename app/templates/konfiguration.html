@@ -56,6 +56,31 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
         Steht für <code>{hotel}</code> in der BT-10-Vorlage und in der Kopfzeile dieser Seite.
         Der Verkäufer in der Rechnung kommt immer aus OPERA.</span></label>
     <label>USt-IdNr. (BT-31){{ tipp('property.ust_id') }}<input name="property.ust_id" value="{{ cfg.property.ust_id }}"></label>
+    <label>Registernummer (BT-30){{ tipp('property.handelsregister') }}<input name="property.handelsregister"
+             value="{{ cfg.property.handelsregister }}" placeholder="z. B. HRB 12345"
+             pattern="\s*(HRA|HRB|GnR|GenR|GsR|PR|VR)\s*[1-9][0-9]{0,6}(\s*[A-Z]{1,3})?\s*" maxlength="40">
+      <span class="klein">Nur Registerart und Nummer (HRA, HRB, GnR bzw. GenR, GsR, PR, VR), etwa
+        <code>HRB 12345</code> oder <code>HRB 12345 B</code>. Leer lassen, wenn das Haus nicht
+        eingetragen ist. Das Registergericht gehört in die rechtlichen Angaben darunter.</span></label>
+    <label>Rechtliche Angaben (BT-33){{ tipp('property.rechtliche_angaben') }}<input name="property.rechtliche_angaben"
+             value="{{ cfg.property.rechtliche_angaben }}" maxlength="500"
+             placeholder="z. B. Muster Hotelbetriebs GmbH; Sitz: Musterstadt; Amtsgericht Musterstadt; Geschäftsführer: Erika Muster">
+      <span class="klein">Die Pflichtangaben für Geschäftsbriefe; die eigene Registernummer steht in BT-30:
+        <strong>e.&nbsp;K.</strong> (§ 37a HGB): Firma mit „eingetragener Kaufmann/Kauffrau“ bzw. „e.&nbsp;K.“,
+        Ort der Niederlassung, Registergericht;
+        <strong>OHG, KG, PartG</strong> (§ 125, § 177a HGB, § 7 Abs. 5 PartGG): Rechtsform, Sitz, Registergericht —
+        ist kein persönlich haftender Gesellschafter eine natürliche Person (GmbH &amp; Co.&nbsp;KG,
+        UG &amp; Co.&nbsp;KG), zusätzlich für jeden: Firma, Rechtsform, Sitz, Registergericht, <em>dessen</em> Registernummer
+        und die übrigen Angaben nach § 35a GmbHG bzw. § 80 AktG;
+        <strong>GmbH, UG</strong> (§ 35a GmbHG): Rechtsform, Sitz, Registergericht, alle Geschäftsführer,
+        ggf. Vorsitz des Aufsichtsrats;
+        <strong>AG</strong> (§ 80 AktG): Rechtsform, Sitz, Registergericht, alle Vorstandsmitglieder
+        (Vorsitz kennzeichnen), Vorsitz des Aufsichtsrats;
+        <strong>eG</strong> (§ 25a GenG): Rechtsform, Sitz, Registergericht, alle Vorstandsmitglieder,
+        ggf. Vorsitz des Aufsichtsrats. Andere Rechtsformen: im Zweifel Steuerberatung fragen.
+        Steht in OPERA kein „Legal Owner“ am Resort, gehört die volle Firma an den Anfang —
+        denn dann steht als Verkäufer (BT-27) nur der Hotelname auf der Rechnung.
+        Eine Zeile, Angaben mit „; “ trennen. Nichts davon wird aus OPERA gelesen.</span></label>
     <label>Kontakt (BR-DE-5){{ tipp('property.kontakt_name') }}<input name="property.kontakt_name" value="{{ cfg.property.kontakt_name }}"></label>
     <label>Telefon (geht vor OPERA){{ tipp('property.kontakt_telefon') }}<input name="property.kontakt_telefon" value="{{ cfg.property.kontakt_telefon }}"></label>
     <label>E-Mail (geht vor OPERA){{ tipp('property.kontakt_email') }}<input name="property.kontakt_email" value="{{ cfg.property.kontakt_email }}"></label>
