@@ -29,6 +29,45 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.7.1] – 2026-12-17
+
+### BT-10: Die Bestellnummer der Reservierung geht dem Profil vor
+
+- Wie bei der E-Mail gilt jetzt auch bei der Käuferreferenz: Was an der
+  Reservierung eingetragen ist, geht dem Profil vor. Steht in der Reservierung
+  unter More Fields eine **„Bestellnr.“** (`FOLIO_TEXT1`), geht sie als BT-10
+  hinaus — auch wenn am Profil eine feste Käuferreferenz, eine vereinbarte
+  Referenz oder eine Leitweg-ID steht. Bisher gewann das Profil, und die
+  Bestellnummer stand nirgends in der Rechnung.
+- Reihenfolge jetzt: von Hand → Bestellnr. der Reservierung → Leitweg-ID bzw.
+  Feld der Firmenkartei → vereinbarte Referenz → CRS No. → Custom Ref. →
+  Ersatzwert. Ein Eintrag von Hand auf der Detailseite geht weiter allem vor.
+- **Behörden:** Verdrängt die Bestellnummer eine Leitweg-ID, zeigt die
+  Detailseite das in Rot, und die Rechnung wird **nicht versendet — weder
+  automatisch noch von Hand** —, bis BT-10 auf der Detailseite von Hand
+  eingetragen ist (die Leitweg-ID oder bewusst die Bestellnummer). Eine
+  Behörde braucht die Leitweg-ID in BT-10 und kann die Rechnung sonst
+  abweisen. Angehalten wird bei einer Mitgliedschaft vom Leitweg-Typ immer
+  und beim freien Feld der Firmenkartei, wenn Aufbau und Prüfziffer stimmen;
+  Werte wie „4711-01“ im Kartei-Feld gelten als gewöhnliche Käuferreferenz.
+- Eine Mitgliedschaft vom Leitweg-Typ mit falschem Aufbau oder falscher
+  Prüfziffer hält die Rechnung auch dann an, wenn sie selbst als BT-10
+  hinausginge — eine Behörde würde sie abweisen.
+- Ein Reservierungsfeld nur aus Leerraum (Leerzeichen, Zeilenumbruch, Tab,
+  geschütztes Leerzeichen) zählt als leer und verdrängt nichts; dann gelten
+  die folgenden Stufen in der gewohnten Reihenfolge.
+- Sieht der Wert an der Kartei wie eine vertippte Leitweg-ID aus und steht
+  daneben eine Bestellnummer, nennt die Detailseite das — die Rechnung wird
+  dafür nicht angehalten, weil auch gewöhnliche Kostenstellen so aussehen.
+- Die vereinbarte Referenz aus der E-Rechnungs-Kennzeichnung am Profil steht
+  in der Auswahl auf der Detailseite, auch wenn die Bestellnummer vorgeht.
+- Die Auswahl auf der Detailseite nennt die Bestellnummer zuerst; der Wert
+  aus der Kartei bleibt wählbar.
+- Ist das Reservierungsfeld leer, bleibt die Reihenfolge wie in 1.7.0. Neu
+  auch dann: Reservierungs- und Mitgliedschaftsfelder nur aus Leerraum zählen
+  als leer (eine Mitgliedschaftsnummer „ “ sperrt das Kartei-Feld nicht mehr),
+  und die Herkunft einer vereinbarten Referenz heißt auf der Detailseite so.
+
 ## [1.7.0] – 2026-12-17
 
 ### Neu: Registernummer (BT-30) und rechtliche Angaben (BT-33) des Hauses

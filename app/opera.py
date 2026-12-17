@@ -1231,6 +1231,79 @@ def leitweg_pruefen(wert: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _leitweg_bewerten(kopf: dict, bt10: str) -> None:
+    """Eine Stelle fuer alle Leitweg-Vermerke (seit 1.7.1), egal aus welcher
+    Stufe BT-10 kam. Angehalten wird (Vermerk, den pruefsummen meldet):
+    - eine Mitgliedschaft vom Leitweg-Typ — ausdruecklich als Leitweg-ID
+      gefuehrt —, die nicht BT-10 ist (verdraengt) oder BT-10 ist, aber Aufbau
+      oder Pruefziffer nicht stimmen;
+    - eine echte Leitweg-ID aus dem freien Kartei-Feld, die nicht BT-10 ist.
+    Nur ein Hinweis: ein Wert im freien Kartei-Feld, der bloss wie eine
+    Leitweg-ID aussieht (Kostenstelle), und nicht BT-10 ist."""
+    lw = kuerzen(kopf.get("leitweg_id_vorhanden"))[0]
+    if not lw:
+        return
+    echt = leitweg_echt(lw)
+    mitgliedschaft = not kopf.get("leitweg_aus_kartei")
+    # Genau verglichen, auch in der Gross-/Kleinschreibung: Ob Plattformen und
+    # Buchhaltungen "test" und "TEST" gleich behandeln, ist nicht belegt. Weicht
+    # nur die Schreibweise ab, haelt die Rechnung an — ein Mensch entscheidet.
+    b = kuerzen(bt10)[0]
+    # Woher BT-10 kam — kaeuferreferenz setzt die Herkunft vor dem Aufruf.
+    herkunft = kopf.get("buyerreference_quelle") or "eine vorrangige Stufe der Käuferreferenz"
+    if lw != b:
+        if echt or mitgliedschaft:
+            if not echt:
+                zusatz = (f" Achtung: {_leitweg_mangel(lw)} — nicht einfach übernehmen, sondern "
+                          "die richtige Leitweg-ID beim Kunden erfragen.")
+            elif lw.isascii() and b.isascii() and lw.lower() == b.lower():
+                zusatz = (" Die beiden Werte unterscheiden sich nur in der Groß-/Kleinschreibung — "
+                          "bitte die richtige Schreibweise beim Kunden erfragen.")
+            else:
+                zusatz = ""
+            kopf["leitweg_verdraengt"] = (
+                f"Am Profil steht als Leitweg-ID „{lw}“.{zusatz} Als BT-10 geht aber „{bt10}“ "
+                f"hinaus — Herkunft: {herkunft}. Ist der Kunde eine Behörde, braucht sie die "
+                "Leitweg-ID: dann hier von Hand die Leitweg-ID eintragen; soll „"
+                f"{bt10}“ hinausgehen, diesen Wert von Hand übernehmen. Bis BT-10 von Hand "
+                "eingetragen ist, wird die Rechnung nicht versendet — auch nicht von Hand.")
+        else:
+            kopf["leitweg_verdacht_bestellnr"] = (
+                f"Am Profil steht „{lw}“ — {_leitweg_mangel(lw)}. Als BT-10 geht „{bt10}“ hinaus — "
+                f"Herkunft: {herkunft}. Für eine Behörde die richtige Leitweg-ID hier von Hand "
+                "eintragen.")
+    elif mitgliedschaft and not echt:
+        kopf["leitweg_ungueltig"] = (
+            f"„{lw}“ ist am Profil als Leitweg-ID geführt, aber {_leitweg_mangel(lw)}. Eine "
+            "Behörde weist die Rechnung damit ab. Bitte die Mitgliedschaft am Profil korrigieren "
+            "oder hier von Hand die richtige Leitweg-ID eintragen; bis dahin wird die Rechnung "
+            "nicht versendet.")
+
+
+def _leitweg_mangel(wert) -> str:
+    """Warum ein Wert keine echte Leitweg-ID ist — fuer Hinweistexte."""
+    if not leitweg_pruefen(wert)[0]:
+        return "der Aufbau passt nicht zu einer Leitweg-ID"
+    return "die Prüfziffer passt nicht zu einer Leitweg-ID"
+
+
+def leitweg_echt(wert) -> bool:
+    """Aufbau UND Pruefziffer einer Leitweg-ID stimmen (MOD 97-10 nach
+    ISO/IEC 7064 ueber alles vor der Pruefziffer, Buchstaben A=10 … Z=35).
+    leitweg_pruefen sieht nur auf den Aufbau — "4711-01" oder "2026-12"
+    bestehen den, sind aber Kostenstellen oder Daten. Wo eine Rechnung
+    angehalten wird, muss es eine echte Leitweg-ID sein."""
+    wert = (wert or "").strip()
+    if not leitweg_pruefen(wert)[0]:
+        return False
+    rumpf, pruef = wert.rsplit("-", 1)
+    try:
+        zahl = int("".join(str(int(z, 36)) for z in rumpf.replace("-", "")) + "00")
+    except ValueError:
+        return False
+    return int(pruef) == 98 - zahl % 97
+
+
 def kuerzen(wert) -> tuple[str, int]:
     """BT-10 auf Referenzlaenge bringen. Gibt (Wert, urspruengliche Laenge)
     zurueck; die Laenge ist 0, wenn nichts gekuerzt wurde.
@@ -1364,11 +1437,29 @@ def kaeuferreferenz(kopf: dict, p: dict, bill_no: int) -> dict:
     Eigene Funktion, damit der Test genau DIESE Kaskade aufrufen kann. Vorher
     baute er sie nach und prueft dann seinen eigenen Nachbau — er waere gruen
     geblieben, egal was hier steht."""
-    def gleich(feld: str) -> bool:
-        wert = (kopf.get(feld) or "").strip() if isinstance(kopf.get(feld), str) \
-            else kopf.get(feld)
-        return bool(wert) and str(wert).strip() == str(kopf["buyerreference"]).strip()
+    def norm(wert) -> str:
+        return " ".join(str(wert or "").split())
 
+    def gleich(feld: str) -> bool:
+        # Wie BT-10 selbst: Leerraum zusammengezogen und auf Referenzlaenge
+        # gekuerzt — sonst fiele ein nachgeholter, gekuerzter Wert durch.
+        wert = kuerzen(kopf.get(feld))[0]
+        return bool(wert) and wert == kuerzen(kopf["buyerreference"])[0]
+
+    # Nur Leerraum zaehlt als leer — sonst ginge " " als BT-10 hinaus. Oracles
+    # TRIM nimmt nur Leerzeichen; ein FOLIO_TEXT1 aus Zeilenumbruch, Tab oder
+    # geschuetztem Leerzeichen gewinnt dort die Kette. Dann hier die folgenden
+    # Stufen der Abfrage nachholen — in DERSELBEN Reihenfolge —, statt gleich
+    # auf den Ersatzwert zu fallen und eine Leitweg-ID zu verlieren.
+    if isinstance(kopf.get("buyerreference"), str) and not kopf["buyerreference"].strip():
+        kopf["buyerreference"] = None
+        for _feld in ("leitweg_id_vorhanden", "erechnung_referenz", "externe_referenz", "kundenreferenz"):
+            _w = str(kopf.get(_feld) or "").strip()
+            if _w:
+                kopf["buyerreference"], _g = kuerzen(_w)
+                if _g:
+                    kopf["buyerreference_gekuerzt"] = _g
+                break
     if kopf.get("buyerreference"):
         # FOLIO_TEXT1 ist VARCHAR2(2000) und nimmt ganze Absaetze an. Was der
         # Empfang dort eintraegt, ist als Kaeuferreferenz gedacht, kann aber
@@ -1377,15 +1468,26 @@ def kaeuferreferenz(kopf: dict, p: dict, bill_no: int) -> dict:
         # schlimmer als ein zu langer: Er sieht aus wie eine gueltige Referenz.
         if gleich("buyer_reference1"):
             kopf["buyerreference"], gekuerzt = kuerzen(kopf["buyerreference"])
-            kopf["buyerreference_quelle"] = "Buyer Reference aus der Reservierung"
+            kopf["buyerreference_quelle"] = "Bestellnr. aus der Reservierung"
             if gekuerzt:
                 kopf["buyerreference_gekuerzt"] = gekuerzt
-        elif kopf.get("leitweg_id_vorhanden"):
-            kopf["buyerreference_quelle"] = "Leitweg-ID"
+        elif gleich("leitweg_id_vorhanden"):
+            _lw = norm(kopf["leitweg_id_vorhanden"])
+            if leitweg_echt(_lw):
+                kopf["buyerreference_quelle"] = "Leitweg-ID"
+            elif kopf.get("leitweg_aus_kartei"):
+                # Freies Feld: darf eine Kostenstelle tragen, die nur so aussieht.
+                kopf["buyerreference_quelle"] = (
+                    f"Feld {(p.get('udf_leitweg') or '').upper()} der Firmenkartei "
+                    "(Käuferreferenz; Aufbau wie eine Leitweg-ID, Prüfziffer passt nicht)")
+            else:
+                kopf["buyerreference_quelle"] = "Leitweg-ID (bitte prüfen)"
         elif gleich("kartei_referenz"):
             kopf["buyerreference_quelle"] = (
                 f"Feld {(p.get('udf_leitweg') or '').upper()} der Firmenkartei "
                 "(Käuferreferenz, kein Aufbau einer Leitweg-ID)")
+        elif gleich("erechnung_referenz"):
+            kopf["buyerreference_quelle"] = "vereinbarte Referenz (E-Rechnungs-Kennzeichnung am Profil)"
         elif gleich("reservierungsnummer"):
             # Unsere Nummer, nicht seine — deshalb ausdruecklich als Ersatzwert.
             kopf["buyerreference_quelle"] = "Ersatzwert: Reservierungsnummer"
@@ -1395,6 +1497,10 @@ def kaeuferreferenz(kopf: dict, p: dict, bill_no: int) -> dict:
             kopf["buyerreference_quelle"] = "Custom Ref. der Reservierung"
         else:
             kopf["buyerreference_quelle"] = "am Profil hinterlegte Referenz"
+        # Leerraum am Rand oder doppelt (etwa aus einer Mitgliedschaftsnummer)
+        # gehoert nicht in BT-10.
+        kopf["buyerreference"] = norm(kopf["buyerreference"])
+        _leitweg_bewerten(kopf, kopf["buyerreference"])
     else:
         # Eine Vorlage gewinnt gegen die feste Auswahl: BT-10 ist FREITEXT, nicht
         # numerisch. Die Norm verlangt nur, dass das Feld gefuellt ist
@@ -1923,6 +2029,11 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     # eines eingerichtet ist. Ist der Name leer, faellt die Stufe weg und die
     # bisherige Kette gilt unveraendert — ein anderes Haus kann bei den
     # Mitgliedschaften bleiben.
+    # Mitgliedschaftsnummern aus reinem Leerraum zaehlen nicht — sonst sperrte
+    # ein " " als "vorhandene Leitweg-ID" das Feld der Firmenkartei.
+    for _feld in ("leitweg_id_vorhanden", "erechnung_referenz"):
+        if isinstance(kopf.get(_feld), str) and not kopf[_feld].strip():
+            kopf[_feld] = None
     udf = (p.get("udf_leitweg") or "").strip()
     if udf and not kopf.get("leitweg_id_vorhanden"):
         # customer_name_id — so heisst die Profilnummer in invoice_header.sql.
@@ -1934,13 +2045,20 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
             # gewoehnliche Kaeuferreferenz tragen, beides geht als BT-10
             # hinaus. Der Aufbau entscheidet nur noch, wie die Herkunft
             # angezeigt wird.
-            kopf["buyerreference"], gekuerzt = kuerzen(wert)
-            if gekuerzt:
-                kopf["buyerreference_gekuerzt"] = gekuerzt
+            # Seit 1.7.1 geht die Bestellnr. der Reservierung (FOLIO_TEXT1)
+            # vor: Steht dort etwas, bleibt BT-10 dabei. Gelesen wird das Feld
+            # trotzdem — fuer die Auswahl und den Hinweis auf der Detailseite.
+            if not str(kopf.get("buyer_reference1") or "").strip():
+                kopf["buyerreference"], gekuerzt = kuerzen(wert)
+                if gekuerzt:
+                    kopf["buyerreference_gekuerzt"] = gekuerzt
             if leitweg_pruefen(wert)[0]:
                 kopf["leitweg_id_vorhanden"] = wert
+                # Aus dem freien Feld, nicht aus einer Mitgliedschaft vom
+                # Leitweg-Typ — dort darf auch eine Kostenstelle stehen.
+                kopf["leitweg_aus_kartei"] = True
             else:
-                kopf["kartei_referenz"] = kopf["buyerreference"]
+                kopf["kartei_referenz"] = kuerzen(wert)[0]
                 # Sieht aus wie eine Leitweg-ID (Ziffern, Bindestriche), passt
                 # aber nicht: vermutlich vertippt. Nicht sperren, aber zeigen.
                 if re.match(r"^\d{2,12}-", wert):
@@ -1948,6 +2066,16 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
                         f"„{wert}“ sieht aus wie eine Leitweg-ID, passt aber nicht zu "
                         "ihrem Aufbau (Grobadressierung-[Feinadressierung-]Prüfziffer). "
                         "Für eine Behörde bitte am Feld der Firmenkartei prüfen.")
+                    # Daneben eine andere Bestellnr.: Die geht als BT-10 hinaus,
+                    # nicht dieser Wert. Nur ein Hinweis, kein Anhalten — "Ziffern
+                    # und Bindestrich" trifft auch gewoehnliche Kostenstellen
+                    # ("4711-EINKAUF"), und die darf das Feld ohne Sperre tragen.
+                    # Ein Eintrag von Hand entfernt den Zusatz (ablauf.rechnungsdaten).
+                    _res = str(kopf.get("buyer_reference1") or "").strip()
+                    if _res and kuerzen(_res)[0] != kuerzen(wert)[0]:
+                        kopf["leitweg_verdacht_bestellnr"] = (
+                            "Als BT-10 geht ohnehin die Bestellnr. der Reservierung hinaus, nicht "
+                            "dieser Wert — für eine Behörde die Leitweg-ID hier von Hand eintragen.")
 
     kaeuferreferenz(kopf, p, bill_no)
     # BT-83: Verwendungszweck fuer die Ueberweisung. Rechnungsnummer immer,

@@ -737,13 +737,13 @@ for ersatz, fehlt in (("debitorennummer", "debitorennummer"), ("kundenname", "cu
 # Und die Herkunft echter Werte wird richtig benannt — daran haengt, ob die
 # Oberflaeche einen Ersatzwert als solchen ausweist.
 for kopf, erwartet in (
-        ({"buyerreference": "991-33333TEST-33", "leitweg_id_vorhanden": 1}, "Leitweg-ID"),
+        ({"buyerreference": "991-33333TEST-33", "leitweg_id_vorhanden": "991-33333TEST-33"}, "Leitweg-ID"),
         ({"buyerreference": "Kostenstelle 4711", "kartei_referenz": "Kostenstelle 4711"},
          "Feld UDFC05 der Firmenkartei (Käuferreferenz, kein Aufbau einer Leitweg-ID)"),
         ({"buyerreference": "BST-4711", "kundenreferenz": "BST-4711"},
          "Custom Ref. der Reservierung"),
         ({"buyerreference": "PO-2026-88", "buyer_reference1": "PO-2026-88"},
-         "Buyer Reference aus der Reservierung"),
+         "Bestellnr. aus der Reservierung"),
         ({"buyerreference": "0815ABC", "reservierungsnummer": "0815ABC"},
          "Ersatzwert: Reservierungsnummer"),
         ({"buyerreference": "irgendwas"}, "am Profil hinterlegte Referenz")):
@@ -854,10 +854,13 @@ for _datei in ("invoice_header.sql", "invoice_lines.sql"):
 # 1.5.4: Das Feld der Firmenkartei geht ungeprueft als BT-10 hinaus, ob
 # Leitweg-ID oder gewoehnliche Referenz — geprueft am echten Weg in rechnung().
 _echt_abf2, _echt_udf2 = opera.db.abfrage, opera.udf_feld
-def _rechnung_mit_udf(wert):
+def _rechnung_mit_udf(wert, reservierung=None):
+    # reservierung: "Bestellnr." (FOLIO_TEXT1). Seit 1.7.1 geht sie der Kartei vor;
+    # die Abfrage liefert sie dann schon als buyerreference.
     def _abfrage(sql, parameter=None):
         if "AS buyerreference" in sql:
-            return [{"buyerreference": "PO-RES-1", "buyer_reference1": "PO-RES-1",
+            return [{"buyerreference": reservierung or "PO-RES-1", "buyer_reference1": reservierung,
+                     "externe_referenz": None if reservierung else "PO-RES-1",
                      "customer_name_id": 4711, "customername": "Beispiel GmbH"}]
         return []
     opera.db.abfrage = _abfrage
@@ -882,6 +885,153 @@ try:
     _h = _h.get("header") or _h
     pruefe(_h.get("buyerreference") == "991-33333TEST-3" and _h.get("leitweg_verdacht"),
            "eine vertippte Leitweg-ID geht hinaus, aber mit Hinweis")
+    # 1.7.1: Die Bestellnr. der Reservierung geht vor — vor jeder Kartei-Referenz,
+    # auch vor einer Leitweg-ID (Entscheidung des Hauses: "genau wie E-Mail").
+    for _wert, _leitweg in (("991-33333TEST-33", True), ("Kostenstelle 4711", False)):
+        _h = _rechnung_mit_udf(_wert, reservierung="BEST-4711")
+        _h = _h.get("header") or _h
+        pruefe(_h.get("buyerreference") == "BEST-4711"
+               and _h.get("buyerreference_quelle") == "Bestellnr. aus der Reservierung",
+               f"Reservierung vor Kartei '{_wert}': BT-10 = Bestellnr. ({_h.get('buyerreference')})")
+        pruefe(bool(_h.get("leitweg_verdraengt")) is _leitweg
+               and (not _leitweg or "991-33333TEST-33" in _h["leitweg_verdraengt"]),
+               f"Kartei '{_wert}': Hinweis auf verdraengte Leitweg-ID nur bei einer Leitweg-ID")
+        _vs = [v["wert"] for v in ablauf.buyerreference_vorschlaege(_h)]
+        pruefe(_vs[:2] == ["BEST-4711", _wert],
+               f"Auswahl auf der Detailseite: Reservierung zuerst, Kartei-Wert bleibt waehlbar ({_vs})")
+        _vf = [f for f in xml_build.pruefsummen({"header": _h, "lines": []}) if f.startswith("BT-10:")]
+        pruefe(bool(_vf) is _leitweg,
+               f"Kartei '{_wert}': verdraengte Leitweg-ID haelt die Rechnung an (keine Automatik)")
+    # Nur eine ECHTE Leitweg-ID (Aufbau + Pruefziffer MOD 97-10) haelt an.
+    for _lw_t, _echt in (("991-33333TEST-33", True), ("04011000-1234512345-06", True),
+                         ("991-33333TEST-34", False), ("4711-01", False), ("2026-12", False)):
+        pruefe(opera.leitweg_echt(_lw_t) is _echt, f"Leitweg-ID {_lw_t!r}: Pruefziffer {'stimmt' if _echt else 'stimmt nicht'}")
+    _h = _rechnung_mit_udf("4711-01", reservierung="PO-123")
+    _h = _h.get("header") or _h
+    pruefe(_h.get("buyerreference") == "PO-123" and not _h.get("leitweg_verdraengt")
+           and _h.get("leitweg_verdacht_bestellnr")
+           and not any(f.startswith("BT-10:") for f in xml_build.pruefsummen({"header": _h, "lines": []})),
+           "Kostenstelle '4711-01' (Aufbau wie Leitweg-ID, Pruefziffer falsch) neben Bestellnr.: nur Hinweis")
+    # Mitgliedschaft vom Leitweg-Typ (ausdruecklich Leitweg-ID): haelt auch vertippt an.
+    for _mlw in ("991-33333TEST-34", "99133333TEST33"):
+        _k = opera.kaeuferreferenz({"buyerreference": "PO-1", "buyer_reference1": "PO-1",
+                                    "leitweg_id_vorhanden": _mlw}, {}, 1)
+        pruefe(bool(_k.get("leitweg_verdraengt")),
+               f"Mitgliedschaft Leitweg-Typ {_mlw!r} neben Bestellnr.: angehalten, auch wenn vertippt")
+    # Leitweg-ID mit falscher Pruefziffer geht ohne Bestellnr. hinaus: Hinweis, Herkunft ehrlich.
+    _k = opera.kaeuferreferenz({"buyerreference": "991-33333TEST-34", "leitweg_id_vorhanden": "991-33333TEST-34"}, {}, 1)
+    pruefe(_k["buyerreference_quelle"] == "Leitweg-ID (bitte prüfen)" and "Prüfziffer" in (_k.get("leitweg_ungueltig") or ""),
+           "Leitweg-ID mit falscher Pruefziffer als BT-10: Herkunft 'bitte prüfen' und Hinweis")
+    _vs = ablauf.buyerreference_vorschlaege({"leitweg_id_vorhanden": "4711-01"})
+    _vs2 = ablauf.buyerreference_vorschlaege({"leitweg_id_vorhanden": "991-33333TEST-33"})
+    pruefe(_vs and _vs[0]["quelle"] != "Leitweg-ID der Behörde" and _vs2[0]["quelle"] == "Leitweg-ID der Behörde",
+           f"Auswahl: nur eine echte Leitweg-ID heisst 'Leitweg-ID der Behörde' ({_vs[0]['quelle']})")
+    # Mitgliedschaft vom Leitweg-Typ, vertippt, selbst BT-10: angehalten.
+    _k = opera.kaeuferreferenz({"buyerreference": "991-33333TEST-34", "leitweg_id_vorhanden": "991-33333TEST-34"}, {}, 1)
+    pruefe(_k.get("leitweg_ungueltig") and any(f.startswith("BT-10:") for f in xml_build.pruefsummen({"header": _k, "lines": []})),
+           "vertippte Leitweg-Mitgliedschaft als BT-10: angehalten")
+    # Kartei-Feld, das nur so aussieht, selbst BT-10: keine Warnung, Herkunft Kartei.
+    _k = opera.kaeuferreferenz({"buyerreference": "4711-01", "leitweg_id_vorhanden": "4711-01",
+                                "leitweg_aus_kartei": True}, {"udf_leitweg": "udfc05"}, 1)
+    pruefe(_k["buyerreference_quelle"].startswith("Feld UDFC05 der Firmenkartei") and not _k.get("leitweg_ungueltig")
+           and not any(f.startswith("BT-10:") for f in xml_build.pruefsummen({"header": _k, "lines": []})),
+           "Kostenstelle '4711-01' aus dem Kartei-Feld als BT-10: Kartei-Referenz, kein Anhalten")
+    # Vertippte Mitgliedschaft verdraengt: angehalten, Text warnt vor dem Uebernehmen.
+    _k = opera.kaeuferreferenz({"buyerreference": "PO-1", "buyer_reference1": "PO-1",
+                                "leitweg_id_vorhanden": "991-33333TEST-34"}, {}, 1)
+    pruefe("nicht einfach übernehmen" in (_k.get("leitweg_verdraengt") or ""),
+           "verdraengte, vertippte Leitweg-Mitgliedschaft: Hinweis warnt vor dem Uebernehmen")
+    # Bestellnr. gleich der vertippten Mitgliedschaft: trotzdem angehalten.
+    _k = opera.kaeuferreferenz({"buyerreference": "991-33333TEST-34", "buyer_reference1": "991-33333TEST-34",
+                                "leitweg_id_vorhanden": "991-33333TEST-34"}, {}, 1)
+    pruefe(_k.get("leitweg_ungueltig"), "Bestellnr. = vertippte Leitweg-Mitgliedschaft: angehalten")
+    # Nachgeholte Stufe mit Zeilenumbruch/Doppelleerraum: Herkunft stimmt, Leitweg-Pruefung greift.
+    _k = opera.kaeuferreferenz({"buyerreference": "\n", "kundenreferenz": "ABC\nDEF"}, {}, 1)
+    pruefe(_k["buyerreference"] == "ABC DEF" and _k["buyerreference_quelle"] == "Custom Ref. der Reservierung",
+           f"nachgeholte Custom Ref. mit Zeilenumbruch: Herkunft richtig ({_k['buyerreference_quelle']})")
+    _k = opera.kaeuferreferenz({"buyerreference": "\t", "leitweg_id_vorhanden": "991-33333  TEST-34"}, {}, 1)
+    pruefe(_k.get("leitweg_ungueltig"), "nachgeholte Leitweg-Mitgliedschaft mit Doppelleerraum: Pruefung greift")
+    _k = opera.kaeuferreferenz({"buyerreference": " 991-33333TEST-33 ", "leitweg_id_vorhanden": " 991-33333TEST-33 "}, {}, 1)
+    pruefe(_k["buyerreference"] == "991-33333TEST-33" and _k["buyerreference_quelle"] == "Leitweg-ID",
+           "Leitweg-Mitgliedschaft mit Leerraum am Rand: bereinigt in BT-10")
+    _vs = ablauf.buyerreference_vorschlaege({"leitweg_id_vorhanden": "4711-01", "leitweg_aus_kartei": True})
+    pruefe(_vs[0]["quelle"] == "Käuferreferenz aus dem Feld der Firmenkartei",
+           "Auswahl: Kostenstelle aus dem Kartei-Feld heisst Käuferreferenz")
+    _k = opera.kaeuferreferenz({"buyerreference": "991-33333test-33", "buyer_reference1": "991-33333test-33",
+                                "leitweg_id_vorhanden": "991-33333TEST-33"}, {}, 1)
+    pruefe(bool(_k.get("leitweg_verdraengt")),
+           "Bestellnr. = Leitweg-ID nur in anderer Schreibweise: angehalten (Gleichbehandlung nicht belegt)")
+    pruefe("Groß-/Kleinschreibung" in (_k.get("leitweg_verdraengt") or ""), "und der Hinweis nennt die Schreibweise als Grund")
+    _k = opera.kaeuferreferenz({"buyerreference": "KST-1", "erechnung_referenz": "KST-1",
+                                "leitweg_id_vorhanden": "991-33333TEST-33", "buyer_reference1": None}, {}, 1)
+    pruefe(bool(_k.get("leitweg_verdraengt")), "vereinbarte Referenz verdraengt Leitweg-ID: angehalten")
+    pruefe("Herkunft: vereinbarte Referenz" in (_k.get("leitweg_verdraengt") or "")
+           and "Bestellnr." not in (_k.get("leitweg_verdraengt") or ""),
+           "Hinweis nennt die tatsaechliche Herkunft, nicht pauschal die Bestellnr.")
+    # Nur isascii trennt diesen Fall: Kelvin-Zeichen U+212A wird mit lower() zu "k".
+    _kel_lw = None
+    for _pz in range(100):
+        if opera.leitweg_echt(f"04011000-K2345-{_pz:02d}"):
+            _kel_lw = f"04011000-K2345-{_pz:02d}"
+    _k = opera.kaeuferreferenz({"buyerreference": _kel_lw.replace("K", "\u212a"), "buyer_reference1": _kel_lw.replace("K", "\u212a"),
+                                "leitweg_id_vorhanden": _kel_lw}, {}, 1)
+    pruefe(bool(_k.get("leitweg_verdraengt")) and "Groß-/Kleinschreibung" not in _k["leitweg_verdraengt"],
+           "Kelvin-Zeichen statt K: angehalten, aber nicht als reine Gross-/Kleinschreibung bezeichnet")
+    _k = opera.kaeuferreferenz({"buyerreference": "\n", "kundenreferenz": "X" * 100}, {}, 1)
+    pruefe(_k["buyerreference_quelle"] == "Custom Ref. der Reservierung",
+           f"nachgeholte, gekuerzte Custom Ref.: Herkunft richtig ({_k['buyerreference_quelle']})")
+    _vs = [v["wert"] for v in ablauf.buyerreference_vorschlaege({"buyer_reference1": "PO  1", "erechnung_referenz": "PO 1"})]
+    pruefe(_vs == ["PO 1"], f"Auswahl: nur im Leerraum verschiedene Werte einmal ({_vs})")
+    # Leerzeichen in der Bestellnr.: zaehlt als leer, die Kartei greift.
+    _h = _rechnung_mit_udf("991-33333TEST-33", reservierung="   ")
+    _h = _h.get("header") or _h
+    pruefe(_h.get("buyerreference") == "991-33333TEST-33" and not _h.get("leitweg_verdraengt"),
+           f"Bestellnr. nur aus Leerzeichen: Leitweg-ID der Kartei bleibt BT-10 ({_h.get('buyerreference')!r})")
+    _k = opera.kaeuferreferenz({"buyerreference": "  ", "reservierungsnummer": "3000001"},
+                               {"buyerreference_vorlage": "", "buyerreference_ersatz": "reservierungsnummer"}, 1)
+    pruefe(_k["buyerreference"] == "3000001" and _k["buyerreference_quelle"].startswith("Ersatzwert"),
+           f"BT-10 nur aus Leerzeichen gilt als leer: Ersatzwert ({_k['buyerreference']!r})")
+    _ksql_t = (BASE / "sql" / "opera" / "invoice_header.sql").read_text(encoding="utf-8")
+    pruefe(all(f"TRIM(resv.{x})" in _ksql_t for x in ("folio_text1", "external_reference", "custom_reference")),
+           "Abfrage: Reservierungsfelder der BT-10-Kette mit TRIM (Leerzeichen = NULL)")
+    # Vertippte Leitweg-ID an der Kartei UND Bestellnr.: Hinweis sagt, dass ohnehin die Bestellnr. geht.
+    _h = _rechnung_mit_udf("991-33333TEST-3", reservierung="BEST-4711")
+    _h = _h.get("header") or _h
+    pruefe(_h.get("buyerreference") == "BEST-4711" and "ohnehin die Bestellnr." in (_h.get("leitweg_verdacht_bestellnr") or "")
+           and not any(f.startswith("BT-10:") for f in xml_build.pruefsummen({"header": _h, "lines": []})),
+           "vertippte Leitweg-ID neben Bestellnr.: Hinweis, aber kein Anhalten (Kostenstellen sehen genauso aus)")
+    _h = _rechnung_mit_udf("4711-EINKAUF", reservierung="PO-123")
+    _h = _h.get("header") or _h
+    pruefe(_h.get("buyerreference") == "PO-123"
+           and not any(f.startswith("BT-10:") for f in xml_build.pruefsummen({"header": _h, "lines": []})),
+           "Kostenstelle '4711-EINKAUF' an der Kartei neben Bestellnr.: kein Anhalten")
+    _h = _rechnung_mit_udf("991-33333TEST-3", reservierung="991-33333TEST-3")
+    _h = _h.get("header") or _h
+    pruefe(not _h.get("leitweg_verdacht_bestellnr") and not _h.get("leitweg_verdraengt"),
+           "Bestellnr. gleich dem Kartei-Wert: kein Verdraengungs-Hinweis")
+    # Bestellnr. nur aus Zeilenumbruch/Tab/NBSP (Oracles TRIM laesst das stehen):
+    # die folgenden Stufen greifen, die Leitweg-ID geht nicht verloren.
+    for _ws in ("\r\n", "\t", "\xa0"):
+        _k = opera.kaeuferreferenz({"buyerreference": _ws, "buyer_reference1": _ws,
+                                    "leitweg_id_vorhanden": "991-33333TEST-33", "reservierungsnummer": "3000001"},
+                                   {"buyerreference_vorlage": "", "buyerreference_ersatz": "reservierungsnummer"}, 1)
+        pruefe(_k["buyerreference"] == "991-33333TEST-33" and _k["buyerreference_quelle"] == "Leitweg-ID",
+               f"Bestellnr. nur {_ws!r}: Leitweg-ID der Mitgliedschaft bleibt BT-10 ({_k['buyerreference']!r})")
+    _k = opera.kaeuferreferenz({"buyerreference": "\n", "erechnung_referenz": "KST-900", "kundenreferenz": "X1"},
+                               {}, 1)
+    _k2 = opera.kaeuferreferenz({"buyerreference": "\n", "leitweg_id_vorhanden": " ", "erechnung_referenz": "KST-901",
+                                 "kundenreferenz": "KST-901"}, {}, 1)
+    pruefe(_k2["buyerreference"] == "KST-901" and _k2["buyerreference_quelle"].startswith("vereinbarte Referenz"),
+           f"Leitweg-Mitgliedschaft nur Leerraum: Herkunft ehrlich, vereinbarte Referenz vor Custom Ref. ({_k2['buyerreference_quelle']})")
+    _k3 = opera.kaeuferreferenz({"buyerreference": "\t", "kundenreferenz": "ABC\nDEF" + "x" * 100}, {}, 1)
+    pruefe("\n" not in _k3["buyerreference"] and len(_k3["buyerreference"]) <= 80 and _k3.get("buyerreference_gekuerzt"),
+           "nachgeholte Stufe wird wie die anderen gekuerzt und bereinigt")
+    pruefe(_k["buyerreference"] == "KST-900" and _k["buyerreference_quelle"].startswith("vereinbarte Referenz"),
+           f"Bestellnr. nur Zeilenumbruch: vereinbarte Referenz greift vor Custom Ref. ({_k['buyerreference']!r})")
+    # Vereinbarte Referenz (E-Rechnungs-Mitgliedschaft) bleibt waehlbar.
+    _vs = [v["wert"] for v in ablauf.buyerreference_vorschlaege(
+        {"buyer_reference1": "BEST-1", "erechnung_referenz": "KST-900"})]
+    pruefe(_vs == ["BEST-1", "KST-900"], f"vereinbarte Referenz bleibt in der Auswahl ({_vs})")
     # BT-113 aus den Zahlungsbuchungen (1.5.5)
     def _abfrage113(sql, parameter=None):
         if "AS buyerreference" in sql:
@@ -994,14 +1144,14 @@ try:
 finally:
     opera.db.abfrage, opera.udf_feld = _echt_abf2, _echt_udf2
 
-# Die vom Haus entschiedene Reihenfolge: Leitweg, dann Buyer Reference1, dann
+# Die vom Haus entschiedene Reihenfolge (seit 1.7.1): Bestellnr. der Reservierung, dann Leitweg, dann
 # die Reservierungsnummer. Geprueft wird an der Stelle, an der sie WIRKT — in
 # der Abfrage —, denn dort steht sie, nicht in Python.
 _kopf_sql = (BASE / "sql" / "opera" / "invoice_header.sql").read_text(encoding="utf-8")
 _kette = _kopf_sql[_kopf_sql.index("COALESCE("):_kopf_sql.index("AS buyerreference")]
 _ohne_kommentar_kette = "\n".join(z.split("--")[0] for z in _kette.splitlines())
-_stellen = [(_ohne_kommentar_kette.index(f), f) for f in (":leitweg_typ", "resv.folio_text1")]
-pruefe(_stellen == sorted(_stellen), "BT-10: Leitweg-ID vor Buyer Reference1")
+_stellen = [(_ohne_kommentar_kette.index(f), f) for f in ("resv.folio_text1", ":leitweg_typ")]
+pruefe(_stellen == sorted(_stellen), "BT-10: Bestellnr. der Reservierung vor der Leitweg-ID (seit 1.7.1)")
 # Die Reservierungsnummer darf NICHT in der Kette der Abfrage stehen: Sie ist
 # immer gefuellt, BT-10 war damit nie leer, und die Vorlage des Hauses griff
 # nie. Sie ist der Rueckfall der Vorlage in app/opera.py.
@@ -1096,7 +1246,7 @@ pruefe("resv.custom_reference" in _kette_ck and "CASE" not in _kette_ck,
        "die Abfrage nimmt CUSTOM_REFERENCE ohne Bedingung")
 pruefe(_kette_ck.index("resv.external_reference") < _kette_ck.index("resv.custom_reference"),
        "EXTERNAL_REFERENCE steht in der Kette VOR der Custom Ref.")
-pruefe(_kette_ck.rstrip().rstrip(")").rstrip().endswith("resv.custom_reference"),
+pruefe(_kette_ck.rstrip().rstrip(")").rstrip().removesuffix(")").endswith("resv.custom_reference"),
        "die Custom Ref. ist die letzte Stufe der Abfrage, danach kommt nur der Ersatzwert")
 pruefe(":kundenreferenz_nutzen" not in _kopf_sql,
        "der alte Schalter ist aus der Abfrage verschwunden")
@@ -2377,7 +2527,7 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
     # der Abfrage. Aendert sich die Kette, faellt die Liste hier auf.
     _weg = _kseite[_kseite.index("So wird BT-10 gefüllt"):]
     _weg = _weg[:_weg.index("</ol>")]
-    _stufen = ["Von Hand", "Leitweg-ID", "Vereinbarte Referenz", "FOLIO_TEXT1",
+    _stufen = ["Von Hand", "FOLIO_TEXT1", "<strong>Leitweg-ID</strong>", "Vereinbarte Referenz",
                "EXTERNAL_REFERENCE", "CUSTOM_REFERENCE", "Ersatzwert"]
     pruefe(all(s in _weg for s in _stufen)
            and [_weg.index(s) for s in _stufen] == sorted(_weg.index(s) for s in _stufen),
@@ -2385,7 +2535,7 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
     _ksql = (BASE / "sql" / "opera" / "invoice_header.sql").read_text(encoding="utf-8")
     _ksql = "\n".join(z.split("--")[0] for z in
                       _ksql[_ksql.index("COALESCE("):_ksql.index("AS buyerreference")].splitlines())
-    _sqlstufen = [":leitweg_typ", ":erechnung_typ", "resv.folio_text1",
+    _sqlstufen = ["resv.folio_text1", ":leitweg_typ", ":erechnung_typ",
                   "resv.external_reference", "resv.custom_reference"]
     pruefe([_ksql.index(s) for s in _sqlstufen] == sorted(_ksql.index(s) for s in _sqlstufen),
            "und die Abfrage geht dieselben Stufen in derselben Reihenfolge")
@@ -2819,6 +2969,26 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                "die eingetragene Adresse wird zu BT-49")
         pruefe(not any("BT-49" in h for h in xml_build.pruefsummen(_d)),
                "und der Befund ist weg")
+        # 1.7.1: Verdraengte Leitweg-ID — von Hand entschieden, ist der Vermerk weg.
+        _echt_rg = opera.rechnung
+        _mit_lw = json.loads(json.dumps(_ohne_adresse))
+        _mit_lw["header"].update(buyerreference="BEST-1", buyer_reference1="BEST-1",
+                                 leitweg_id_vorhanden="991-33333TEST-33",
+                                 leitweg_verdraengt="Am Profil steht die Leitweg-ID …")
+        opera.rechnung = lambda cfg, bill_no: json.loads(json.dumps(_mit_lw))
+        try:
+            _d = _ablauf.rechnungsdaten(cfg, 1400003)
+            pruefe(any(h.startswith("BT-10:") for h in xml_build.pruefsummen(_d)),
+                   "verdraengte Leitweg-ID: Rechnung wird angehalten")
+            store.setzen(1400003, buyerreference="991-33333TEST-33")
+            _d = _ablauf.rechnungsdaten(cfg, 1400003)
+            pruefe(_d["header"]["buyerreference"] == "991-33333TEST-33"
+                   and not _d["header"].get("leitweg_verdraengt")
+                   and not any(h.startswith("BT-10:") for h in xml_build.pruefsummen(_d)),
+                   "Leitweg-ID von Hand eingetragen: Hinweis und Anhalten sind weg")
+        finally:
+            opera.rechnung = _echt_rg
+            store.setzen(1400003, buyerreference="")
         seite = klient.get("/rechnung/1400003")
         pruefe("OPERA-Zugriff" not in seite.text and "Accommodation 7%" in seite.text,
                "die Detailseite hat die Rechnungsdaten wirklich gerechnet")
@@ -3646,7 +3816,7 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         # von Hand etwas anderes eintraegt, hat einen Grund — und sieht in der
         # Herkunft, was passiert ist. Umgekehrt traegt jemand etwas ein, es
         # wirkt nicht, und er sieht nicht warum.
-        _roh["header"].update(buyerreference="991-33333TEST-33", leitweg_id_vorhanden=1)
+        _roh["header"].update(buyerreference="991-33333TEST-33", leitweg_id_vorhanden="991-33333TEST-33")
         pruefe(ablauf.rechnungsdaten(cfg, 960001)["header"]["buyerreference"]
                == "PO-2026-4711", "auch gegen eine vorhandene Leitweg-ID")
         # Dieselbe Laengenregel wie am Reservierungsfeld — sonst gaelte sie
@@ -3667,7 +3837,7 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         _seite = klient.get("/rechnung/960001")
         pruefe("Käuferreferenz übernehmen" in _seite.text,
                "die Detailseite bietet das Feld an")
-        pruefe("Buyer Reference1" in _seite.text and "vor dem Check-out" in _seite.text,
+        pruefe("Bestellnr." in _seite.text and "vor dem Check-out" in _seite.text,
                "und sagt, wo es eigentlich gepflegt gehoert")
     finally:
         opera.rechnung, opera.empfaenger = _echt_r2, _echt_e3

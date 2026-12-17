@@ -183,7 +183,14 @@
           nicht ausreichend.</span>
         {% else %}<span class="klein">— {{ quelle }}</span>{% endif %}
       </dd>
-      {% if daten.header.leitweg_verdacht %}<dt></dt><dd><span class="pruefung">{{ daten.header.leitweg_verdacht }}</span></dd>{% endif %}
+      {# Hinweise zur Leitweg-ID — bei versendeten Belegen nicht mehr: Sie
+         fordern zu einem Eintrag auf, der dann nicht mehr moeglich ist. #}
+      {% if satz.status != 'gesendet' %}
+      {% for _v in (daten.header.leitweg_verdraengt, daten.header.leitweg_ungueltig,
+                    daten.header.leitweg_verdacht, daten.header.leitweg_verdacht_bestellnr) %}
+        {% if _v %}<dt></dt><dd><span class="pruefung">{{ _v }}</span></dd>{% endif %}
+      {% endfor %}
+      {% endif %}
       <dt>USt-IdNr. Käufer (BT-48)</dt>
       <dd>{% if daten.header.customervatid %}{{ daten.header.customervatid }}
           <span class="klein">— aus NAME_E.TAX1_NO des Profils</span>
@@ -305,7 +312,7 @@
   <h2>Käuferreferenz (BT-10)</h2>
   <p class="klein">Das Feld, über das die Buchhaltung des Kunden die Rechnung ihrer
   eigenen Bestellung zuordnet. Gepflegt wird es an der Reservierung
-  („Buyer Reference1") — <strong>vor dem Check-out</strong>. Danach lässt sich
+  („Bestellnr.“ unter More Fields) — <strong>vor dem Check-out</strong>. Danach lässt sich
   die Reservierung nicht mehr ändern; für eine bereits erstellte Rechnung ist
   dieses Feld hier der einzige Weg.</p>
   <form method="post" action="/rechnung/{{ satz.bill_no }}/buyerreference">
@@ -318,7 +325,11 @@
         <td class="klein">{{ r.quelle }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="3" class="leer">An der Reservierung ist keine Referenz hinterlegt.</td></tr>
+      <tr><td colspan="3" class="leer">{% if satz.status == 'gesendet' %}Versendet — die Vorschläge aus
+        OPERA sind ausgeblendet; was hinausging, steht in der versendeten Fassung.{% elif not daten %}Die
+        Daten aus OPERA konnten nicht gelesen werden — ob an der Reservierung eine Referenz steht,
+        ist deshalb nicht bekannt.{% else %}An der
+        Reservierung ist keine Referenz hinterlegt.{% endif %}</td></tr>
       {% endfor %}
       {% if satz.buyerreference and satz.buyerreference not in referenzen|map(attribute='wert')|list %}
       <tr>

@@ -23,9 +23,15 @@ SELECT f.bill_no                                              AS id,
        -- BT-10 in Stufen. BR-DE-15 macht das Feld zur Pflicht, aber nur
        -- Behoerden haben eine Leitweg-ID — fuer gewoehnliche Firmenkunden ist
        -- jeder vereinbarte Wert zulaessig. Deshalb der Reihe nach:
+       --   0. FOLIO_TEXT1 der Reservierung ("Bestellnr.") — SEIT 1.7.1 VORN,
+       --      vor allem aus der Kartei, auch vor einer Leitweg-ID. Entscheidung
+       --      des Hauses vom 17.12.2026: "genau wie E-Mail" — was fuer diesen
+       --      Aufenthalt eingetragen ist, geht dem Profil vor. Verdraengt es
+       --      eine Leitweg-ID, haelt die Anwendung die Rechnung an
+       --      (opera._leitweg_bewerten), bis BT-10 von Hand eingetragen ist.
        --   1. Leitweg-ID (Behoerde)
        --   2. vereinbarte Referenz aus der E-Rechnungs-Kennzeichnung
-       --   3. FOLIO_TEXT1 — im Haus als Feld "Buyer Reference1" in die
+       --   3. (frueher hier) FOLIO_TEXT1 — im Haus als Feld "Buyer Reference1" in die
        --      Reservierungsmaske gelegt. Das ist die Entscheidung des
        --      Hauses vom 09.09.2026: "wenn Leitweg existiert dann das
        --      nutzen, sonst Buyer Reference 1, sonst bisherige ResNr."
@@ -60,7 +66,11 @@ SELECT f.bill_no                                              AS id,
        -- benutzt. Genau deshalb taugt es: Traegt der Empfang dort die
        -- Bestellnummer des Firmenkunden ein, steht sie ohne Codeaenderung in
        -- BT-10.
+       -- TRIM: Ein Feld nur aus Leerzeichen ist in Oracle nicht NULL und
+       -- verdraengte sonst alle folgenden Stufen (seit 1.7.1 auch die
+       -- Leitweg-ID). TRIM(' ') ergibt in Oracle NULL.
        COALESCE(
+         TRIM(resv.folio_text1),
          (SELECT MAX(m.membership_card_no)
             FROM @SCHEMA@.memberships m
            WHERE m.name_id         = NVL(f.payee_name_id, f.name_id)
@@ -73,9 +83,8 @@ SELECT f.bill_no                                              AS id,
              AND m.membership_type = :erechnung_typ
              AND (m.inactive_date   IS NULL OR m.inactive_date   > SYSDATE)
              AND (m.expiration_date IS NULL OR m.expiration_date > SYSDATE)),
-         resv.folio_text1,
-         resv.external_reference,
-         resv.custom_reference
+         TRIM(resv.external_reference),
+         TRIM(resv.custom_reference)
        )                                                      AS buyerreference,
        resv.custom_reference                                  AS kundenreferenz,
        resv.external_reference                                AS externe_referenz,
@@ -87,6 +96,15 @@ SELECT f.bill_no                                              AS id,
            AND m.membership_type = :leitweg_typ
            AND (m.inactive_date   IS NULL OR m.inactive_date   > SYSDATE)
            AND (m.expiration_date IS NULL OR m.expiration_date > SYSDATE)) AS leitweg_id_vorhanden,
+       -- Die vereinbarte Referenz der E-Rechnungs-Kennzeichnung als eigene
+       -- Spalte: Seit 1.7.1 kann die Bestellnr. der Reservierung sie
+       -- verdraengen — auf der Detailseite soll sie waehlbar bleiben.
+       (SELECT MAX(m.membership_card_no)
+          FROM @SCHEMA@.memberships m
+         WHERE m.name_id         = NVL(f.payee_name_id, f.name_id)
+           AND m.membership_type = :erechnung_typ
+           AND (m.inactive_date   IS NULL OR m.inactive_date   > SYSDATE)
+           AND (m.expiration_date IS NULL OR m.expiration_date > SYSDATE)) AS erechnung_referenz,
        -- Wer war im Haus? Auf der Papierrechnung steht der Gast oben; in der
        -- XRechnung fehlte er, und damit konnte die Buchhaltung des Kunden die
        -- Rechnung keiner Reise und keinem Mitarbeiter zuordnen.
