@@ -714,7 +714,7 @@ def empfaenger_setzen(request: Request, bill_no: int, email: str = Form(""),
     if not satz:
         return RedirectResponse(
             f"/rechnung/{bill_no}?meldung=Die Rechnung steht nicht in der Arbeitsliste", status_code=303)
-    if ziel and not mailer.adresse_gueltig(ziel):
+    if ziel and not mailer.adresse_verwendbar(ziel.strip()):
         return RedirectResponse(
             f"/rechnung/{bill_no}?meldung=„{ziel}“ ist keine einzelne gültige E-Mail-Adresse",
             status_code=303)
@@ -954,6 +954,110 @@ def _hotel_aus_opera(cfg: dict) -> str:
     return name
 
 
+def _versand_hindernisse(m: dict) -> tuple[list[str], list[str]]:
+    """Fuer die Konfigurationsseite: (hindernisse, warnungen).
+
+    hindernisse — Einstellungen, mit denen mailer.senden sicher nichts
+    versendet (Anmeldung, Verschluesselung, Server, Port, Absender und
+    Absendername — diese ueber mailer.absender_kopf, also genau wie dort);
+    dieselben Regeln wie dort. warnungen — es wird versendet, aber anders als
+    vermutlich gewollt: unverschluesselt (unbekannter Wert) oder ohne Absender.
+    Alles mit str(): Von Hand kann in app.json auch true oder 1 stehen, und
+    die Seite muss trotzdem erscheinen, damit man es berichtigen kann."""
+    hindernisse: list[str] = []
+    warnungen: list[str] = []
+    anmeldung = m365.art(m)
+    if anmeldung == m365.OAUTH:
+        hindernisse += m365.einstellungen_pruefen(m)
+    elif anmeldung not in m365.ARTEN:
+        hindernisse.append(f"Anmeldung „{m.get('anmeldung')}“ ist unbekannt — „Benutzer und "
+                           "Passwort“ oder „Microsoft 365 (OAuth)“ wählen")
+    if not m.get("aktiv"):
+        return hindernisse, warnungen
+    # Absender: dieselbe Pruefung wie beim Versand (mailer.absender_kopf).
+    try:
+        mailer.absender_kopf(m)
+        absender_ok = True
+    except mailer.MailFehler as e:
+        hindernisse.append(str(e).rstrip("."))
+        absender_ok = False
+    if absender_ok and not str(m.get("absender") or "").strip():
+        # mailer.senden lehnt leer oder nur Leerraum nicht ab (MAIL FROM:<>) — manche Server
+        # nehmen es an. Deshalb Warnung, kein Hindernis.
+        warnungen.append("Absender fehlt — die Mails gehen ohne Absender hinaus, und viele "
+                         "Server lehnen sie ab.")
+    # Blindkopien: dieselben Pruefungen wie in mailer.senden. Die allgemeine
+    # geht mit jeder Rechnung (Hindernis), die City-Ledger-Kopie nur mit
+    # Rechnungen ueber das Debitorenkonto (Warnung — die uebrigen gehen).
+    def _bcc_fehler(wert: str) -> str:
+        # Reihenfolge wie in mailer.senden: erst Steuerzeichen und kodierte
+        # Textstuecke, dann Gueltigkeit, dann Gruppenschreibweise.
+        if mailer._roh_steuerzeichen(wert) or mailer._adresse_kodiert(wert):
+            return "enthält ein Steuerzeichen oder ein kodiertes Textstück"
+        if mailer.adresse_gueltig(wert) and not mailer.umschlag_wie_eingetragen(wert):
+            return (f"würde als „{mailer._umschlag(wert)}“ gelesen — sie ginge an eine andere "
+                    "Adresse als eingetragen (etwa Gruppenschreibweise mit Doppelpunkt)")
+        if not mailer.blindkopie_verwendbar(wert):
+            return "ist keine einzelne gültige Adresse"
+        if not mailer.empfaenger_erlaubt({"mail": m}, wert):
+            return "steht nicht auf der Liste erlaubter Empfänger"
+        return ""
+    bcc = str(m.get("bcc") or "").strip()
+    if bcc and _bcc_fehler(bcc):
+        hindernisse.append(f"Blindkopie „{bcc}“ {_bcc_fehler(bcc)}")
+    bcc_cl = str(m.get("bcc_city_ledger") or "").strip()
+    alle_bcc = mailer.blindkopien({"mail": m}, True)
+    if bcc_cl and _bcc_fehler(bcc_cl):
+        warnungen.append(f"Blindkopie City Ledger „{bcc_cl}“ {_bcc_fehler(bcc_cl)} — Rechnungen "
+                         "über das Debitorenkonto werden so nicht versendet")
+    elif bcc_cl and not (bcc and _bcc_fehler(bcc)):
+        if mailer._adresse_kodiert(", ".join(alle_bcc)):
+            warnungen.append("Die beiden Blindkopien ergeben zusammen ein kodiertes Textstück — "
+                             "Rechnungen über das Debitorenkonto werden so nicht versendet")
+        elif not mailer.blindkopien_setzbar(alle_bcc):
+            warnungen.append("Die beiden Blindkopien lassen sich zusammen nicht in die Mail "
+                             "setzen — Rechnungen über das Debitorenkonto werden so nicht versendet")
+    # Adressen mit Zeichen ausser ASCII (Blindkopie oder Gast): Der Versand
+    # schreibt dann mit SMTPUTF8 und prueft den Absender auch so. Hindernis nur,
+    # wenn die allgemeine Blindkopie Umlaute hat (dann betrifft es jede Mail).
+    if absender_ok:
+        try:
+            mailer.absender_kopf(m, utf8=True)
+        except mailer.MailFehler as e:
+            if bcc and not bcc.isascii():
+                hindernisse.append(str(e).rstrip("."))
+            else:
+                warnungen.append(f"{str(e).rstrip('.')} — Mails an Adressen mit Umlauten"
+                                 + (" und Rechnungen über das Debitorenkonto"
+                                    if bcc_cl and not bcc_cl.isascii() else "")
+                                 + " werden so nicht versendet")
+    if not str(m.get("smtp_host") or "").strip():
+        hindernisse.append("SMTP-Server fehlt")
+    port = m.get("smtp_port")
+    if port is None or str(port).strip() == "":
+        hindernisse.append("Port fehlt")
+    else:
+        try:
+            int(port)
+        except (TypeError, ValueError):
+            hindernisse.append(f"Port „{port}“ ist keine Zahl")
+    if anmeldung == m365.PASSWORT:
+        # Wie mailer.senden: ohne strip; ein Nicht-Text wird dort abgelehnt.
+        roh = m.get("verschluesselung")
+        art = str(roh or "starttls").lower()
+        if not isinstance(roh or "starttls", str):
+            hindernisse.append(f"Verschlüsselung „{roh}“ ist kein gültiger Wert")
+        elif art not in ("ssl", "starttls"):
+            if m.get("benutzer"):
+                hindernisse.append(f"Verschlüsselung „{roh}“ mit Benutzer — angemeldet wird nur "
+                                   "mit starttls oder ssl")
+            elif art != "keine":
+                warnungen.append(f"Verschlüsselung „{roh}“ ist unbekannt — die Rechnungen gehen "
+                                 "UNVERSCHLÜSSELT hinaus. starttls oder ssl wählen, oder „keine“, "
+                                 "wenn das so gewollt ist.")
+    return hindernisse, warnungen
+
+
 @app.get("/konfiguration", response_class=HTMLResponse)
 def konfiguration(request: Request, meldung: str = ""):
     cfg = config.laden()
@@ -965,6 +1069,8 @@ def konfiguration(request: Request, meldung: str = ""):
         (p.get("buyerreference_vorlage") or "").strip(),
         {"suppliername": hotel_opera, "reservierungsnummer": "3000001",
          "debitorennummer": "10001", "customername": "Beispiel GmbH"}, p, 1400001)
+    # Was mailer.senden ablehnen wuerde, hier sagen — nicht erst beim Versand.
+    _hindernisse, _warnungen = _versand_hindernisse(cfg.get("mail") or {})
     return seiten.TemplateResponse(request, "konfiguration.html", _kontext(
         request, cfg=config.oeffentlich(cfg), meldung=meldung,
         hotel_opera=hotel_opera, vorlage_beispiel=vorlage_beispiel,
@@ -978,6 +1084,7 @@ def konfiguration(request: Request, meldung: str = ""):
         erklaerungen=einstellungen.erklaerungen(),
         schreibbar=schreibbar, schreibgrund=schreibgrund,
         validator=validate.zustand(cfg), version=updater.version(),
+        versand_hindernisse=_hindernisse, versand_warnungen=_warnungen,
         oracle_ansage=oracle_client.ANSAGE,
         xrechnung_versionen=list(xml_build.VERSIONEN),
         quelle_repo=_quelle[0], quelle_zweig=_quelle[1], quelle_festgenagelt=_quelle[2],
@@ -1162,6 +1269,7 @@ async def konfiguration_speichern(request: Request):
     vorher_netzfilter = auth.netzfilter_aktiv(cfg["server"])
     vorher_udf = cfg["property"].get("udf_leitweg") or ""
     vorher_oauth_geheimnis = (cfg.get("mail") or {}).get("oauth_geheimnis") or ""
+    vorher_anmeldung = str((cfg.get("mail") or {}).get("anmeldung") or "")
     ungueltig: list[str] = []
     # Felder, die ohne Inhalt wertlos sind: Ein leeres Feld laesst den
     # bisherigen Wert stehen, statt ihn zu loeschen. Guertel neben dem
@@ -1259,9 +1367,19 @@ async def konfiguration_speichern(request: Request):
     # umgestellt wird nur, wenn die Einrichtung vollstaendig ist — sonst
     # stuende der Versand nach dem Speichern still, und das erst beim
     # naechsten Rechnungslauf sichtbar.
+    # Das Geheimnis ohne Leerzeichen am Rand: Aus dem Entra-Portal kopiert,
+    # rutscht leicht eines mit. Nur Leerzeichen gilt als leer — dann bleibt
+    # das gespeicherte stehen, statt von Leerzeichen ueberschrieben zu werden.
+    if "mail.oauth_geheimnis" in formular:
+        cfg["mail"]["oauth_geheimnis"] = str(formular["mail.oauth_geheimnis"] or "").strip()
     if "mail.anmeldung" in formular:
         anmeldung = str(formular["mail.anmeldung"]).strip().lower()
-        if anmeldung not in m365.ARTEN:
+        if anmeldung not in m365.ARTEN and str(formular["mail.anmeldung"]) == vorher_anmeldung:
+            # Der von Hand eingetragene, unbekannte Wert kam unveraendert
+            # zurueck: stehen lassen (die Seite warnt), damit sich andere
+            # Einstellungen trotzdem speichern lassen.
+            cfg["mail"]["anmeldung"] = vorher_anmeldung
+        elif anmeldung not in m365.ARTEN:
             ungueltig.append(f"Anmeldung am Mailserver: „{anmeldung}“ ist unbekannt")
         else:
             cfg["mail"]["anmeldung"] = anmeldung
