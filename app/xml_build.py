@@ -752,6 +752,14 @@ def pruefsummen(rechnung: dict) -> list[str]:
             "vermutlich das Netto statt des Bruttos verwendet")
     if not kopf.get("buyerreference"):
         fehler.append("BR-DE-15: BuyerReference (Leitweg-ID) fehlt")
+    # Seit 1.7.1 kann die Bestellnr. der Reservierung eine Leitweg-ID aus
+    # BT-10 verdraengen. Eine Behoerde weist die Rechnung dann ab — deshalb
+    # anhalten, bis ein Mensch BT-10 von Hand bestaetigt (ablauf entfernt den
+    # Vermerk, sobald BT-10 von Hand eingetragen ist).
+    if kopf.get("leitweg_verdraengt"):
+        fehler.append("BT-10: " + str(kopf["leitweg_verdraengt"]))
+    if kopf.get("leitweg_ungueltig"):
+        fehler.append("BT-10: " + str(kopf["leitweg_ungueltig"]))
     if kopf.get("buyerreference_gekuerzt"):
         fehler.append(
             f"BT-10 war {kopf['buyerreference_gekuerzt']} Zeichen lang und wurde auf "

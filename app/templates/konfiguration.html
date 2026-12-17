@@ -107,6 +107,11 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
       <ol>
         <li><strong>Von Hand</strong> auf der Detailseite der Rechnung eingetragen
           <span class="klein">— schlägt alles, auch die Leitweg-ID</span></li>
+        <li><strong>„Bestellnr.“</strong> in der Reservierung unter More Fields
+          (<code>FOLIO_TEXT1</code>) <span class="klein">— die Bestellnummer des Kunden für
+          diesen Aufenthalt; geht wie die E-Mail der Reservierung dem Profil vor, auch einer
+          Leitweg-ID — dann wird die Rechnung angehalten, bis BT-10 auf der Detailseite von
+          Hand eingetragen ist</span></li>
         <li><strong>Leitweg-ID</strong>: Mitgliedschaft vom Typ
           <code>{{ p.mitgliedschaftstyp_leitweg or '–' }}</code> am Profil des Zahlers,
           sonst das Feld
@@ -115,9 +120,6 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
           Käuferreferenz stehen, sie wird ungeprüft übernommen</span></li>
         <li><strong>Vereinbarte Referenz</strong>: Mitgliedschaft vom Typ
           <code>{{ p.mitgliedschaftstyp_erechnung or '–' }}</code> am Profil des Zahlers</li>
-        <li><strong>„XRechnung“</strong> in der Reservierung unter More Fields
-          (<code>FOLIO_TEXT1</code>) <span class="klein">— das Feld für die Bestellnummer
-          des Kunden</span></li>
         <li><strong>„CRS No.“</strong> der Reservierung (<code>EXTERNAL_REFERENCE</code>)</li>
         <li><strong>„Custom Ref.“</strong> der Reservierung (<code>CUSTOM_REFERENCE</code>)
           <span class="klein">— ohne Prüfung des Inhalts; dort stehen auch

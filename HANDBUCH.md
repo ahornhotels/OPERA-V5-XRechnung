@@ -424,18 +424,40 @@ das Feld BT-10 muss trotzdem gefüllt sein. Die Anwendung nimmt deshalb den
 ersten Wert, den sie findet:
 
 1. **von Hand eingetragen** auf der Detailseite der Rechnung (siehe unten)
-2. **Feld an der Firmenkartei** — Leitweg-ID oder Käuferreferenz
-3. **Feld in der Reservierungsmaske** für die Käuferreferenz (technisch
-   `FOLIO_TEXT1`; je nach Einrichtung beschriftet als „XRechnung" oder „Buyer
-   Reference1"). Hier trägt der Empfang die Bestellnummer des Firmenkunden ein.
-4. **External Reference** an der Reservierung
-5. **Ersatzwert** — die Vorlage des Hauses, voreingestellt der Satz
+2. **Feld in der Reservierungsmaske** für die Bestellnummer (technisch
+   `FOLIO_TEXT1`; je nach Einrichtung beschriftet als „Bestellnr.", „XRechnung"
+   oder „Buyer Reference1"). Hier trägt der Empfang die Bestellnummer des
+   Firmenkunden für diesen Aufenthalt ein.
+3. **Leitweg-ID** — Mitgliedschaft vom Leitweg-Typ, sonst das **Feld an der
+   Firmenkartei** (Leitweg-ID oder Käuferreferenz)
+4. **Vereinbarte Referenz** — Mitgliedschaft vom E-Rechnungs-Typ am Profil
+5. **CRS No.** (External Reference) an der Reservierung
+6. **Custom Ref.** an der Reservierung, ohne Prüfung des Inhalts
+7. **Ersatzwert** — die Vorlage des Hauses, voreingestellt der Satz
    „Musterhotel Berlin ReservNr.: 3000001"
 
-**Jeder Eintrag im Feld der Firmenkartei geht vor dem Reservierungsfeld.**
-Braucht eine Firma oder Behörde je Buchung eine eigene Bestellnummer oder
-Leitweg-ID, bleibt das Feld an ihrer Kartei leer, und die Nummer kommt ins
-Reservierungsfeld. Nur ein Eintrag von Hand auf der Detailseite geht vor.
+Ein Feld nur aus Leerzeichen, Zeilenumbruch oder Tab zählt als leer.
+
+**Die Reservierung geht der Firmenkartei vor — genau wie bei der E-Mail.**
+Seit 1.7.1: Steht in der Reservierung eine Bestellnummer, geht sie als BT-10
+hinaus, auch wenn an der Kartei eine feste Referenz oder eine Leitweg-ID steht.
+Was für diesen Aufenthalt eingetragen ist, gilt vor dem Profil. Nur ein Eintrag
+von Hand auf der Detailseite geht noch vor.
+
+> **Achtung bei Behörden.** Eine Behörde braucht ihre Leitweg-ID in BT-10. Steht
+> an ihrer Kartei eine Leitweg-ID und in der Reservierung zusätzlich eine
+> Bestellnummer, geht die Bestellnummer hinaus — und die Behörde kann die
+> Rechnung abweisen. Die Detailseite zeigt das in Rot an, und die Rechnung wird
+> **nicht versendet — weder automatisch noch von Hand** —, bis BT-10 auf der
+> Detailseite von Hand eingetragen ist: die Leitweg-ID, oder bewusst die
+> Bestellnummer. Damit ist der Hinweis erledigt.
+>
+> Angehalten wird bei einer **Mitgliedschaft vom Leitweg-Typ** immer — sie ist
+> ausdrücklich als Leitweg-ID geführt; ist sie vertippt (Aufbau oder
+> Prüfziffer falsch), auch dann, wenn sie selbst als BT-10 hinausginge. Beim
+> **freien Feld der Firmenkartei** nur, wenn dort eine echte Leitweg-ID steht
+> (Aufbau und Prüfziffer stimmen); eine Kostenstelle wie „4711-01“ gilt als
+> gewöhnliche Käuferreferenz und bekommt höchstens einen Hinweis.
 
 **BT-10 muss nicht numerisch sein.** Die Norm verlangt nur, dass das Feld
 gefüllt ist — was darin steht, ist freier Text. Der Ersatzwert ist deshalb
@@ -466,9 +488,10 @@ automatische Ermittlung wieder her.
 BT-10 ist das Feld, über das die Buchhaltung Ihres Kunden die Rechnung **ihrer
 eigenen Bestellung zuordnet**. Ein Wert, den nur wir kennen — unsere
 Rechnungs- oder Reservierungsnummer —, hilft dort niemandem. Deshalb gibt es
-in der Reservierungsmaske ein eigenes Feld (beschriftet „XRechnung" oder
-„Buyer Reference1"): Was der Empfang dort einträgt, steht später in der
-Rechnung.
+in der Reservierungsmaske ein eigenes Feld (beschriftet „Bestellnr.", früher
+„XRechnung" oder „Buyer Reference1"): Was der Empfang dort einträgt, steht
+später in der Rechnung — seit 1.7.1 auch dann, wenn am Profil eine Referenz
+oder Leitweg-ID steht.
 
 Zwei Hinweise dazu:
 
@@ -478,8 +501,9 @@ Zwei Hinweise dazu:
   stillschweigend.
 - Zeilenumbrüche werden zu Leerzeichen.
 
-Ist das Feld „XRechnung" leer, nimmt die Anwendung das Feld **„Custom Ref."**
-der Reservierung (`CUSTOM_REFERENCE`), und zwar ohne Prüfung des Inhalts. Dort
+Ist das Feld „Bestellnr." leer, greifen zuerst Leitweg-ID bzw. Kartei-Feld,
+vereinbarte Referenz und CRS No.; danach das Feld **„Custom Ref."** der
+Reservierung (`CUSTOM_REFERENCE`), und zwar ohne Prüfung des Inhalts. Dort
 steht oft die Referenz des Kunden, manchmal aber auch eine Buchungsnummer aus
 einem Portal. Steht dort eine Portalnummer, ersetzen Sie sie auf der
 Detailseite durch die richtige Referenz. Erst wenn auch „Custom Ref." leer ist,
