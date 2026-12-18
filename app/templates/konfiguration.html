@@ -56,6 +56,20 @@ angezeigt. Ein leeres Passwortfeld lässt den bisherigen Wert stehen.</p>
         Steht für <code>{hotel}</code> in der BT-10-Vorlage und in der Kopfzeile dieser Seite.
         Der Verkäufer in der Rechnung kommt immer aus OPERA.</span></label>
     <label>USt-IdNr. (BT-31){{ tipp('property.ust_id') }}<input name="property.ust_id" value="{{ cfg.property.ust_id }}"></label>
+    <label>Codes durchlaufender Posten{{ tipp('property.codes_durchlauf') }}<input name="property.codes_durchlauf"
+             value="{{ cfg.property.codes_durchlauf|codeliste }}" placeholder="z. B. 9900, PO">
+      <span class="klein">OPERA-Transaktionscodes für Paid Out, Trinkgeld u. ä., mit Komma getrennt.</span>
+      {% if cfg.property.codes_durchlauf|codefehler %}<span class="fehler">In app.json steht: {{ cfg.property.codes_durchlauf|codefehler }}
+        Dieser Eintrag wirkt nicht und fällt beim nächsten Speichern weg.</span>{% endif %}</label>
+    <label>Codes, die OPERA wie eine Steuer führt{{ tipp('property.codes_wie_steuer') }}<input name="property.codes_wie_steuer"
+             value="{{ cfg.property.codes_wie_steuer|codeliste }}" placeholder="z. B. CITYTAX">
+      <span class="klein">City Tax, Beherbergungssteuer. Beide Listen wirken nur auf die Gegenprobe gegen
+        OPERA — auf der XRechnung bleiben die Buchungen unverändert als Positionen mit 0 %.
+        Code und Gruppe jeder Buchung stehen auf der Detailseite einer Rechnung.</span>
+      {% if cfg.property|codes_doppelt %}<span class="fehler">In beiden Listen steht: {{ cfg.property|codes_doppelt }} —
+        so gilt der Code für keine der beiden; bitte aus einer Liste entfernen.</span>{% endif %}
+      {% if cfg.property.codes_wie_steuer|codefehler %}<span class="fehler">In app.json steht: {{ cfg.property.codes_wie_steuer|codefehler }}
+        Dieser Eintrag wirkt nicht und fällt beim nächsten Speichern weg.</span>{% endif %}</label>
     <label>Registernummer (BT-30){{ tipp('property.handelsregister') }}<input name="property.handelsregister"
              value="{{ cfg.property.handelsregister }}" placeholder="z. B. HRB 12345"
              pattern="\s*(HRA|HRB|GnR|GenR|GsR|PR|VR)\s*[1-9][0-9]{0,6}(\s*[A-Z]{1,3})?\s*" maxlength="40">

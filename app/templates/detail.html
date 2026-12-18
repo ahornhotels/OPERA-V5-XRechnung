@@ -434,6 +434,36 @@
         <td class="zahl">{{ a.percent }} %</td></tr>
     {% endfor %}
   </table>
+  {# Abgleich mit OPERA (1.8.0): Code und Gruppe jeder Buchung und der Kopf aus
+     OPERA. Daraus liest ein Haus ab, was in codes_durchlauf / codes_wie_steuer
+     gehoert. Nur Anzeige; die XRechnung aendert sich dadurch nicht. #}
+  {% if abgleich and abgleich.zeilen %}
+  <details class="klein">
+    <summary>OPERA-Codes und Rechnungskopf zum Abgleich</summary>
+    <table>
+      <tr><th>Code</th><th>Gruppe</th><th>Bezeichnung</th><th>Satz</th><th class="zahl">Netto</th><th>Gegenprobe</th></tr>
+      {% for c in abgleich.zeilen %}
+      <tr><td><code>{{ c.code }}</code></td><td><code>{{ c.gruppe }}</code></td><td>{{ c.text }}</td>
+          <td>{{ c.satz }}</td><td class="zahl">{{ '%.2f'|format(c.netto|float) }}</td><td>{{ c.einordnung }}</td></tr>
+      {% endfor %}
+      <tr><td colspan="4">Summe der Buchungen</td><td class="zahl">{{ '%.2f'|format(abgleich.summe|float) }}</td><td></td></tr>
+      {% if abgleich.kopf_netto is not none %}
+      <tr><td colspan="4">Rechnungskopf in OPERA netto / brutto</td>
+          <td class="zahl">{{ '%.2f'|format(abgleich.kopf_netto|float) }} / {{ '%.2f'|format(abgleich.kopf_brutto|float) }}</td><td></td></tr>
+      {% endif %}
+    </table>
+    {% if abgleich.mit_anzahlung %}
+    <p>Diese Rechnung verrechnet eine Anzahlung — Summe und Kopf sind hier nicht direkt vergleichbar.
+    Hält die Vorprüfung sie mit „Folio-Klammer“ oder „Steuersatz 0 %“ an, nennt die Meldung die
+    maßgeblichen Beträge. Liegt der Unterschied genau bei einer City Tax oder einem Paid Out aus der
+    Tabelle, deren Code unter Konfiguration → Haus eintragen.</p>
+    {% else %}
+    <p>Weicht die Summe vom Kopf ab, weil OPERA eine Buchung wie eine Steuer führt (City Tax) oder als
+    durchlaufenden Posten (Paid Out), deren Code unter Konfiguration → Haus eintragen.</p>
+    {% endif %}
+    <p>Auf der XRechnung ändert sich dadurch nichts.</p>
+  </details>
+  {% endif %}
   {# Die Summen, die tatsaechlich in die XRechnung gehen. Sie standen hier
      frueher nicht — und bei einer durch Anzahlungen gedeckten Rechnung zeigte
      die Seite damit NUR den Kopfbetrag 0,00, waehrend das Dokument 29.995,88

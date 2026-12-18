@@ -2265,5 +2265,8 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
             "anzahlung_netto": 0.0 if (abzuege or verrechnung)
                                else sum(_zahl(a.get("total_net")) for a in anzahlungen),
             "anzahlung_brutto": anz_brutto,
+            # Je Haus einstellbar (1.8.0): Codes, die die Gegenprobe wie
+            # Paid Out bzw. wie City Tax behandelt. Nur fuer die Pruefung.
+            **xml_build.codes_fuer_kontrolle(p),
         },
     }

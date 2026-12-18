@@ -29,6 +29,39 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.8.0] – 2026-12-18
+
+### Neu: OPERA-Codes für Paid Out und City Tax je Haus einstellbar
+
+- Anlass: In einem Haus mit anderer OPERA-Einrichtung hielt die Vorprüfung
+  jede Rechnung mit City Tax an („Folio-Klammer: Positionen 250.58 != Kopf
+  248.08“). Die Ausnahme für City Tax und Paid Out erkannte diese Buchungen
+  bisher nur an den Buchungsgruppen `MI` bzw. `PAIDOUTS`/`PO`, und die sind
+  von Haus zu Haus verschieden eingerichtet.
+- Zwei neue Einstellungen unter **Konfiguration → Haus**, jeweils eine Liste
+  von OPERA-Transaktionscodes, mit Komma getrennt:
+  - `codes_durchlauf` — durchlaufende Posten (Paid Out, Trinkgeld)
+  - `codes_wie_steuer` — Buchungen, die OPERA wie eine Steuer führt (City
+    Tax, Beherbergungssteuer)
+- **Auf der XRechnung ändert sich nichts.** Die Buchungen stehen weiter als
+  Positionen mit 0 % darauf. Die Codes wirken nur auf die Gegenprobe gegen
+  den Rechnungskopf in OPERA; zugelassen wird eine Abweichung nur, wenn das
+  Brutto auf den Cent mit OPERA übereinstimmt.
+- Die Listen ergänzen die bisherigen Gruppen. Leer gelassen bleibt alles wie
+  in 1.7.1.
+- Die Detailseite einer Rechnung zeigt aufklappbar **„OPERA-Codes und
+  Rechnungskopf zum Abgleich“**: je Code die Gruppe, die Summe und wie die
+  Gegenprobe ihn einordnet, dazu Netto und Brutto des OPERA-Kopfs. Daraus
+  lassen sich die Codes ohne Datenbankzugang ablesen.
+- Derselbe Code kann nicht in beiden Listen stehen. Für den 0-%-Topf zählen
+  nur Positionen mit 0 %. Steht in `app.json` ein ungültiger Code, zeigt die
+  Konfigurationsseite das an.
+- Codes werden mit Komma oder Semikolon getrennt. Abgelehnt werden Codes
+  über 20 Zeichen, mit Leerzeichen (meist ein vergessenes Komma) oder mit
+  Steuerzeichen; gespeichert wird in Großbuchstaben, ohne Doppelte. Von Hand
+  in `app.json` eingetragene Werte — Text, Zahl, Liste oder `null` — werden
+  genauso gelesen; ein leerer Code zählt nie.
+
 ## [1.7.1] – 2026-12-17
 
 ### BT-10: Die Bestellnummer der Reservierung geht dem Profil vor
