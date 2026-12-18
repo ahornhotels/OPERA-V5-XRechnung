@@ -562,6 +562,33 @@ und genau deshalb ist die Angabe dort wertvoll.
 
 ---
 
+## Paid Out und City Tax: OPERA-Codes für die Gegenprobe
+
+Vor dem Versand vergleicht die Anwendung die Summe der Positionen mit dem
+Rechnungskopf in OPERA. Zwei Arten von Buchungen führt OPERA dort aber anders:
+
+- **Durchlaufende Posten** (Paid Out, Trinkgeld) fehlen in den Steuertöpfen
+  des Kopfs.
+- **City Tax / Beherbergungssteuer** führt OPERA je nach Einrichtung wie eine
+  Steuer: nicht im Netto des Kopfs, nur im Brutto.
+
+Erkannt werden sie an der Buchungsgruppe (`PAIDOUTS`/`PO` bzw. `MI`) — oder,
+seit 1.8.0, an den OPERA-Codes, die unter **Konfiguration → Haus** eingetragen
+sind („Codes durchlaufender Posten“, „Codes, die OPERA wie eine Steuer
+führt“). Hält die Vorprüfung eine Rechnung mit „Folio-Klammer“ oder
+„Steuersatz 0 %“ an, obwohl sie stimmt:
+
+1. Die Rechnung öffnen und **„OPERA-Codes und Rechnungskopf zum Abgleich“**
+   aufklappen. Dort steht je Buchung Code, Gruppe und Betrag, darunter Netto
+   und Brutto des OPERA-Kopfs.
+2. Den Code der City Tax bzw. des Paid Out in die passende Liste eintragen und
+   speichern, dann die Rechnung neu einlesen.
+
+**Auf der XRechnung ändert sich dadurch nichts** — die Buchungen bleiben
+Positionen mit 0 %. Die Einstellung sagt nur der Gegenprobe, welche Abweichung
+erklärt ist. Angenommen wird sie nur, wenn das Brutto auf den Cent mit OPERA
+stimmt; sonst bleibt die Rechnung angehalten.
+
 ## Registernummer und rechtliche Angaben des Hauses (BT-30, BT-33)
 
 Unter **Konfiguration → Haus** stehen zwei Felder, die nur von Hand gefüllt
