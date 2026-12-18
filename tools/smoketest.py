@@ -2906,6 +2906,44 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
            "BT-33 mit Zeilenumbruch wird nicht gespeichert")
     klient.post("/konfiguration", data={"property.handelsregister": "", "property.rechtliche_angaben": ""},
                 follow_redirects=False)
+    klient.post("/konfiguration", data={"property.codes_durchlauf": " pos, 9900 ,pos", "property.codes_wie_steuer": "ctax"},
+                follow_redirects=False)
+    pruefe(config.laden()["property"].get("codes_durchlauf") == ["9900", "POS"]
+           and config.laden()["property"].get("codes_wie_steuer") == ["CTAX"],
+           "Codes werden gross, ohne Doppelte und sortiert gespeichert")
+    _a = klient.post("/konfiguration", data={"property.codes_durchlauf": "9900 PO"}, follow_redirects=False)
+    pruefe("NICHT" in _a.headers.get("location", "") and config.laden()["property"].get("codes_durchlauf") == ["9900", "POS"],
+           "ungueltiger Code wird nicht gespeichert")
+    klient.post("/konfiguration", data={"property.codes_durchlauf": "", "property.codes_wie_steuer": ""},
+                follow_redirects=False)
+    _ch = config.laden(); _ch["property"]["codes_durchlauf"] = 9900; config.speichern(_ch)
+    klient.post("/konfiguration", data={"property.codes_durchlauf": "9900, PO"}, follow_redirects=False)
+    pruefe(config.laden()["property"].get("codes_durchlauf") == ["9900", "PO"],
+           "Zahl als Code in app.json: Seite speichert die ergaenzte Liste")
+    _a = klient.post("/konfiguration", data={"property.codes_durchlauf": "CTAX", "property.codes_wie_steuer": "ctax"},
+                     follow_redirects=False)
+    pruefe("NICHT" in _a.headers.get("location", "") and config.laden()["property"].get("codes_wie_steuer") != ["CTAX"],
+           "derselbe Code in beiden Listen wird nicht gespeichert")
+    _ch = config.laden(); _ch["property"]["codes_durchlauf"] = 9900; config.speichern(_ch)
+    _a = klient.post("/konfiguration", data={"property.codes_durchlauf": "9900 PO"}, follow_redirects=False)
+    pruefe(_a.status_code == 303 and "NICHT" in _a.headers.get("location", ""),
+           "Zahl in app.json und ungueltige Eingabe: Ablehnung statt Absturz")
+    _ch = config.laden(); _ch["property"]["codes_durchlauf"] = ["CTAX"]; _ch["property"]["codes_wie_steuer"] = ["CTAX"]
+    config.speichern(_ch)
+    pruefe("so gilt der Code für keine der beiden" in klient.get("/konfiguration").text,
+           "Code in beiden Listen (von Hand) wird auf der Seite angezeigt")
+    _ch = config.laden(); _ch["property"]["codes_durchlauf"] = []; _ch["property"]["codes_wie_steuer"] = []; config.speichern(_ch)
+    _ch = config.laden(); _ch["property"]["codes_wie_steuer"] = "CITYTAX BTAX"; config.speichern(_ch)
+    pruefe("wirkt nicht und fällt beim nächsten Speichern weg" in klient.get("/konfiguration").text,
+           "ungueltiger Code aus app.json wird auf der Seite angezeigt")
+    _ch = config.laden(); _ch["property"]["codes_wie_steuer"] = []; config.speichern(_ch)
+    for _hand in (None, 9900, "POS, CTAX"):
+        _ch = config.laden(); _ch["property"]["codes_durchlauf"] = _hand; config.speichern(_ch)
+        pruefe(klient.get("/konfiguration").status_code == 200,
+               f"Konfigurationsseite oeffnet auch mit codes_durchlauf={_hand!r} von Hand in app.json")
+    _ch = config.laden(); _ch["property"]["codes_durchlauf"] = []; config.speichern(_ch)
+    pruefe(config.laden()["property"].get("codes_durchlauf") == [] and config.laden()["property"].get("codes_wie_steuer") == [],
+           "Codes lassen sich wieder leeren")
     pruefe(config.laden()["property"].get("handelsregister") == ""
            and config.laden()["property"].get("rechtliche_angaben") == "",
            "BT-30/BT-33 lassen sich wieder leeren")
@@ -2992,6 +3030,8 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         seite = klient.get("/rechnung/1400003")
         pruefe("OPERA-Zugriff" not in seite.text and "Accommodation 7%" in seite.text,
                "die Detailseite hat die Rechnungsdaten wirklich gerechnet")
+        pruefe("OPERA-Codes und Rechnungskopf zum Abgleich" in seite.text,
+               "die Detailseite zeigt OPERA-Codes und Kopf zum Abgleich (1.8.0)")
         pruefe("BT-49" not in seite.text,
                "die Detailseite meldet BT-49 nicht mehr als fehlend")
         _knopf = [z for z in seite.text.splitlines() if 'class="haupt"' in z and "button" in z]
@@ -4925,6 +4965,91 @@ def _db_mit_resortkontakt(sql, parameter=None):
 
 
 opera.db.abfrage = _db_mit_resortkontakt
+# --- 1.8.0: Codes fuer die Gegenprobe (Fall Aachen, Rechnung 125761) ---
+# Positionen 250.58, Kopf netto 248.08, brutto 274.90; City Tax 2.50 (Code CTAX,
+# Gruppe XX — nicht MI) und Paid Out 5.00 (Code POS, Gruppe YY — nicht PAIDOUTS).
+def _fall_aachen(kontrolle_extra=None):
+    def _z(code, gruppe, netto, pct, name):
+        return {"itemcode": code, "tc_group": gruppe, "itemname": name, "invoicedquantity": 1,
+                "lineextensionamountnet": netto, "lineextensionamount": round(netto * (1 + pct / 100), 2),
+                "bruttopreis": round(netto * (1 + pct / 100), 2), "classifiedtaxcategorypercent": pct,
+                "classifiedtaxcategoryid": "S" if pct else "Z", "taxschemeid": "VAT"}
+    lines = [_z("BAR", "FB", 3.28, 19, "Bar 1 Soft Drinks"), _z("WINE", "FB", 37.81, 19, "Bar 1 Wine"),
+             _z("POS", "YY", 5.00, 0, "POS Paid Out"), _z("ACC", "ACC", 165.88, 7, "Accommodation (1)"),
+             _z("CTAX", "XX", 2.50, 0, "Accomodation Tax City of Aachen"), _z("BF7", "FB", 16.36, 7, "Breakfast 7%"),
+             _z("BF19", "FB", 6.30, 19, "Breakfast 19%"), _z("PARK", "OT", 13.45, 19, "Parking")]
+    r = json.loads(json.dumps(rechnung))
+    r["lines"] = lines
+    r["allowances"] = []
+    r["tax_breakdown"] = [
+        {"taxcategoryid": "Z", "taxcategorypercent": 0, "taxableamount": 7.50, "taxamount": 0},
+        {"taxcategoryid": "S", "taxcategorypercent": 7, "taxableamount": 182.24, "taxamount": 12.76},
+        {"taxcategoryid": "S", "taxcategorypercent": 19, "taxableamount": 60.84, "taxamount": 11.56}]
+    r["totals"] = {"invoicenet": 250.58, "invoicegross": 274.90, "invoicetaxtotal": 24.32,
+                   "prepaidamount": 0, "payableamount": 274.90}
+    r["kontrolle"] = dict({"kopf_netto": 248.08, "kopf_brutto": 274.90, "anzahlung_netto": 0.0,
+                           "anzahlung_brutto": 0.0}, **(kontrolle_extra or {}))
+    return r
+_fa = _fall_aachen()
+pruefe(any(f.startswith("Folio-Klammer") for f in xml_build.pruefsummen(_fa)),
+       "Fall Aachen ohne Codes: Folio-Klammer haelt an (Gruppen unbekannt) — wie gemeldet")
+_fb = _fall_aachen({"codes_durchlauf": ["POS"], "codes_wie_steuer": ["ctax"]})
+pruefe(not [f for f in xml_build.pruefsummen(_fb) if f.startswith(("Folio-Klammer", "Steuersatz"))],
+       f"Fall Aachen mit Codes: Klammer und 0-%-Topf erklaert ({[f for f in xml_build.pruefsummen(_fb) if f.startswith(('Folio', 'Steuer'))]})")
+pruefe(xml_build.bauen(_fa) == xml_build.bauen(_fb), "Codes aendern die XRechnung nicht (byte-gleich)")
+_fc = _fall_aachen({"codes_durchlauf": ["POS"], "codes_wie_steuer": ["CTAX"]})
+_fc["kontrolle"]["kopf_brutto"] = 272.40
+pruefe(any(f.startswith("Folio-Klammer") for f in xml_build.pruefsummen(_fc)),
+       "mit Codes, aber Brutto weicht von OPERA ab: weiter angehalten")
+_fd = _fall_aachen({"codes_wie_steuer": ["CTAX", "POS"]})
+pruefe(any(f.startswith("Folio-Klammer") for f in xml_build.pruefsummen(_fd)),
+       "falscher Code in der Liste (Paid Out als Steuer): Klammer geht nicht auf, angehalten")
+_f19 = _fall_aachen({"codes_durchlauf": ["POS", "PARK"], "codes_wie_steuer": ["CTAX"]})
+pruefe(xml_build._netto_der(_f19, "durchlauf") == 5,
+       "Code mit 19 % in codes_durchlauf zaehlt fuer den 0-%-Topf nicht mit")
+pruefe(any(c["code"] == "PARK" and "zählt hier nicht" in c["einordnung"]
+           for c in xml_build.codes_abgleich(_f19)["zeilen"]),
+       "Abgleich zeigt einen Code mit Steuersatz als 'wirkt nicht'")
+_fm = _fall_aachen({"codes_durchlauf": ["POS", "PARK"]})
+_fm["lines"].append(dict(_fm["lines"][-1], lineextensionamountnet=3.0, lineextensionamount=3.0, bruttopreis=3.0,
+                         classifiedtaxcategorypercent=0, classifiedtaxcategoryid="Z"))
+_pk = [c for c in xml_build.codes_abgleich(_fm)["zeilen"] if c["code"] == "PARK"]
+pruefe(len(_pk) == 2 and {(c["satz"], c["einordnung"]) for c in _pk}
+       == {("0 %", "durchlaufender Posten"), ("mit USt", "zählt hier nicht (Steuersatz nicht 0 %)")}
+       and xml_build._netto_der(_fm, "durchlauf") == 8,
+       "Code mit 0 % und mit USt: zwei Zeilen mit Satz, nur der 0-%-Anteil zaehlt")
+_fz = _fall_aachen({"codes_wie_steuer": ["CTAX"]})
+for _l in _fz["lines"]:
+    if _l["itemcode"] == "CTAX":
+        _l["classifiedtaxcategorypercent"] = 7
+pruefe(xml_build._netto_der(_fz, "wie_steuer") == 2.5, "Kategorie Z mit Altwert im Satz zaehlt als 0 % (wie in der XRechnung)")
+pruefe(xml_build.codes_fuer_kontrolle({"codes_durchlauf": ["CTAX", "POS"], "codes_wie_steuer": "ctax"})
+       == {"codes_durchlauf": ["POS"], "codes_wie_steuer": []},
+       "Code in beiden Listen (von Hand) gilt fuer keine")
+_ab = xml_build.codes_abgleich(_fb)
+pruefe({(c["code"], c["einordnung"]) for c in _ab["zeilen"]} >= {("POS", "durchlaufender Posten"), ("CTAX", "wie eine Steuer")}
+       and str(_ab["kopf_netto"]) == "248.08" and str(_ab["summe"]) == "250.58",
+       "Abgleich-Anzeige: Codes, Einordnung, Kopf und Summe")
+# Von Hand in app.json: Text statt Liste, leere Eintraege — leerer Code trifft nie.
+pruefe(xml_build.trx_code_liste("POS, ctax") == ["CTAX", "POS"] and xml_build.trx_code_liste(["", " "]) == [],
+       "Codeliste: Text an Kommas getrennt, leere Eintraege verworfen")
+pruefe(not xml_build._ist({"itemcode": "", "tc_group": ""}, "durchlauf", _fall_aachen({"codes_durchlauf": [""]})),
+       "leerer Code in der Liste trifft keine Buchung ohne Code")
+_fw = _fall_aachen({"codes_durchlauf": "POS", "codes_wie_steuer": "CTAX"})
+pruefe(not [f for f in xml_build.pruefsummen(_fw) if f.startswith(("Folio-Klammer", "Steuersatz"))],
+       "Codes als Text (von Hand in app.json) wirken wie eine Liste")
+_fanz = json.loads(json.dumps(_fb)); _fanz["kontrolle"]["anzahlung_netto"] = 100.0
+pruefe(xml_build.codes_abgleich(_fanz)["mit_anzahlung"] and xml_build.codes_abgleich(dict(_fb, anzahlung_abzuege=[{"x": 1}]))["mit_anzahlung"]
+       and not xml_build.codes_abgleich(_fb)["mit_anzahlung"],
+       "Abgleich: Anzahlung (Folio oder Abzug) wird erkannt")
+for _roh_c, _soll_c in ((None, []), (9900, ["9900"]), (["POS, 9900"], ["9900", "POS"]), ("a;b", ["A", "B"]), ([""], []),
+                        (["CT;AX"], ["AX", "CT"]), ("9900 PO, CTAX", ["CTAX"])):
+    pruefe(xml_build.trx_code_liste(_roh_c) == _soll_c, f"Codeliste aus {_roh_c!r} -> {_soll_c}")
+for _cl, _ok in ((["POS", "9900", "PAID_OUT", "a-b", "CT.AC", "C/T"], True), (["X" * 21], False),
+                 (["P\tO"], False), (["PO S"], False), (["P\x85O"], False), (["ß" * 10], True), (["ß" * 11], False),
+                 ("CTAX;CITYTAX", True), ([], True)):
+    pruefe((xml_build.trx_codes_pruefen(_cl) == "") is _ok, f"Transaktionscodes {_cl!r} — {'gueltig' if _ok else 'abgelehnt'}")
+
 # --- BT-30 / BT-33: Registernummer und rechtliche Angaben (nur Konfiguration) ---
 _v = json.loads(json.dumps(rechnung))
 _v["header"].pop("supplierlegalregistrationid", None); _v["header"].pop("supplierlegalform", None)

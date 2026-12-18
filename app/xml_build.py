@@ -107,6 +107,60 @@ def rechtliche_angaben_pruefen(wert) -> str:
     return ""
 
 
+def _code_teile(wert) -> list[str]:
+    """Rohe Eintraege aus Formular oder app.json — Text, Zahl, Liste, null.
+    Komma und Semikolon trennen ueberall — auch in Listeneintraegen, damit
+    Anzeige (Text) und Speichern dieselben Codes ergeben. Ein OPERA-Code mit
+    Komma oder Semikolon laesst sich deshalb nicht eintragen."""
+    if wert is None:
+        return []
+    roh = list(wert) if isinstance(wert, (list, tuple, set)) else [wert]
+    return [t.strip() for c in roh for t in str(c).replace(";", ",").split(",") if t.strip()]
+
+
+def _code_falsch(t: str) -> bool:
+    """TRX_CODE ist in OPERA VARCHAR2(20). Nicht erlaubt: Leerraum (meist ein
+    vergessenes Komma: "9900 PO"), Steuerzeichen, mehr als 20 Zeichen —
+    gezaehlt in Grossschreibung, so wie gespeichert und verglichen wird
+    (sonst nahme das Speichern "ß…" an, und das Lesen verwuerfe "SS…")."""
+    return len(t.upper()) > 20 or any(z.isspace() or unicodedata.category(z).startswith("C") for z in t)
+
+
+def trx_code_liste(wert) -> list[str]:
+    """Codes aus der Konfiguration als bereinigte Liste: getrennt (siehe
+    _code_teile), gross, ohne Doppelte. Ein leerer Code darf nie zaehlen — er
+    traefe jede Buchung ohne Code. Was beim Speichern abgelehnt wuerde, wird
+    auch hier verworfen (von Hand in app.json) und protokolliert."""
+    # Ohne Protokoll: Das liefe bei jeder Rechnung. Ungueltige Werte aus
+    # app.json zeigt die Konfigurationsseite (trx_codes_pruefen).
+    return sorted({t.upper() for t in _code_teile(wert) if not _code_falsch(t)})
+
+
+def codes_doppelt(p: dict) -> list[str]:
+    """Codes, die in beiden Listen stehen (bereinigt verglichen)."""
+    return sorted(set(trx_code_liste(p.get("codes_durchlauf")))
+                  & set(trx_code_liste(p.get("codes_wie_steuer"))))
+
+
+def codes_fuer_kontrolle(p: dict) -> dict:
+    """Die Listen, wie die Gegenprobe sie benutzt: bereinigt, und ein Code in
+    beiden Listen (nur von Hand in app.json moeglich) gilt fuer keine — sonst
+    erklaerte derselbe Betrag zwei verschiedene Abweichungen."""
+    doppelt = set(codes_doppelt(p))
+    return {f"codes_{art}": [c for c in trx_code_liste(p.get(f"codes_{art}")) if c not in doppelt]
+            for art in ("durchlauf", "wie_steuer")}
+
+
+def trx_codes_pruefen(codes) -> str:
+    """OPERA-Transaktionscodes pruefen. Leer: in Ordnung."""
+    falsch = [t for t in _code_teile(codes) if _code_falsch(t)]
+    if falsch:
+        return ("„" + "“, „".join(falsch) + "“ ist kein OPERA-Transaktionscode — höchstens 20 "
+                "Zeichen in Großschreibung, ohne Leerzeichen und Steuerzeichen; mehrere mit Komma "
+                "trennen.")
+    return ""
+
+
 def _fmt(wert) -> str:
     if wert is None:
         return "0.00"
@@ -596,7 +650,7 @@ def _kopf_gegenprobe_anzahlung(roh: dict) -> list[str]:
     # Haus mit aelterer OPERA: 0 % Positionen 181,45, Kopf 146,60 — der
     # Unterschied war genau ein Paid Out ueber 34,85. Ob neuere Versionen sie im
     # Topf fuehren, ist nicht belegt; deshalb gilt beides.
-    durchlauf = _netto_der_gruppen(roh, DURCHLAUF_GRUPPEN)
+    durchlauf = _netto_der(roh, "durchlauf")
     for satz in sorted(set(mit_satz) | set(positionen)):
         p = positionen.get(satz, [Decimal(0), Decimal(0)])
         k = mit_satz.get(satz, [Decimal(0), Decimal(0)])
@@ -621,9 +675,73 @@ WIE_STEUER_GRUPPEN = {"MI"}
 DURCHLAUF_GRUPPEN = {"PAIDOUTS", "PO"}
 
 
-def _netto_der_gruppen(roh: dict, gruppen: set[str]) -> Decimal:
+# Seit 1.8.0 zusaetzlich je Haus einstellbar: OPERA-Transaktionscodes, die als
+# durchlaufender Posten bzw. "wie eine Steuer" gelten (property.codes_durchlauf,
+# property.codes_wie_steuer). Die Listen ERGAENZEN die Gruppen oben — ein Haus
+# mit anderer Einrichtung (gesehen: Aachen, 18.12.2026) traegt seine Codes ein,
+# statt dass hier Gruppennamen geraten werden. Wirkung NUR auf die Gegenprobe
+# gegen den OPERA-Kopf; in der XRechnung stehen diese Buchungen unveraendert als
+# Positionen mit 0 %.
+_GRUPPEN = {"durchlauf": DURCHLAUF_GRUPPEN, "wie_steuer": WIE_STEUER_GRUPPEN}
+
+
+def _ist(z: dict, art: str, roh: dict) -> bool:
+    """Gehoert die Buchung zur Art 'durchlauf' oder 'wie_steuer'?"""
+    if str(z.get("tc_group") or "").strip().upper() in _GRUPPEN[art]:
+        return True
+    code = str(z.get("itemcode") or "").strip().upper()
+    return bool(code) and code in trx_code_liste((roh.get("kontrolle") or {}).get(f"codes_{art}"))
+
+
+def codes_abgleich(roh: dict) -> dict:
+    """Fuer die Detailseite (1.8.0): je OPERA-Code und Gruppe die Summe netto,
+    wie die Gegenprobe die Buchung einordnet, und der Kopf aus OPERA. Damit
+    liest ein Haus seine Codes fuer codes_durchlauf/codes_wie_steuer selbst ab
+    — ohne Datenbankzugang. Nur Anzeige."""
+    # Je Code, Gruppe und "0 % ja/nein" eine Zeile — wie _netto_der, das nur
+    # 0-%-Positionen zaehlt. So steht ein Code mit beiden Arten zweimal da.
+    zeilen: dict[tuple, Decimal] = {}
+    namen: dict[tuple, str] = {}
+    for z in roh.get("lines") or []:
+        schluessel = (str(z.get("itemcode") or "").strip(), str(z.get("tc_group") or "").strip(),
+                      _null_prozent(z))
+        zeilen[schluessel] = zeilen.get(schluessel, Decimal(0)) + _dez(z.get("lineextensionamountnet"))
+        namen.setdefault(schluessel, str(z.get("itemname") or ""))
+    aus = []
+    for (code, gruppe, null_prozent), netto in sorted(zeilen.items()):
+        z = {"itemcode": code, "tc_group": gruppe}
+        art = ("durchlaufender Posten" if _ist(z, "durchlauf", roh)
+               else "wie eine Steuer" if _ist(z, "wie_steuer", roh) else "")
+        if art and not null_prozent:
+            art = "zählt hier nicht (Steuersatz nicht 0 %)"
+        aus.append({"code": code, "gruppe": gruppe, "text": namen[(code, gruppe, null_prozent)],
+                    "satz": "0 %" if null_prozent else "mit USt",
+                    "netto": _rund(netto), "einordnung": art})
+    k = roh.get("kontrolle") or {}
+    # Mit Anzahlung oder als Verrechnungsbeleg fuehrt der Kopf nur den Rest —
+    # dann ist eine Abweichung kein Hinweis auf fehlende Codes.
+    mit_anzahlung = bool(_dez(k.get("anzahlung_netto")) or _dez(k.get("anzahlung_brutto"))
+                         or roh.get("anzahlung_abzuege") or roh.get("verrechnung"))
+    return {"zeilen": aus, "summe": _rund(sum(zeilen.values(), Decimal(0))),
+            "mit_anzahlung": mit_anzahlung,
+            "kopf_netto": _rund(k.get("kopf_netto")) if k else None,
+            "kopf_brutto": _rund(k.get("kopf_brutto")) if k else None}
+
+
+def _null_prozent(z: dict) -> bool:
+    """Wie in der XRechnung: Kategorie Z oder Satz 0 (_normalisieren setzt Z
+    immer auf 0 %)."""
+    return (str(z.get("classifiedtaxcategoryid") or "").upper() == "Z"
+            or _dez(z.get("classifiedtaxcategorypercent")) == 0)
+
+
+def _netto_der(roh: dict, art: str) -> Decimal:
+    # Nur Positionen mit 0 %: Beide Ausnahmen betreffen den 0-%-Topf bzw.
+    # Buchungen ohne Umsatzsteuer. Ein versehentlich eingetragener Code mit
+    # Steuersatz darf dort keinen Betrag "erklaeren".
     return sum((_dez(z.get("lineextensionamountnet")) for z in roh.get("lines") or []
-                if str(z.get("tc_group") or "").strip().upper() in gruppen), Decimal(0))
+                if _ist(z, art, roh) and _null_prozent(z)),
+               Decimal(0))
 
 
 def _klammer_ohne_null(rechnung: dict, roh: dict, k: dict, differenz: Decimal,
@@ -645,12 +763,12 @@ def _klammer_ohne_null(rechnung: dict, roh: dict, k: dict, differenz: Decimal,
        durchlaufende Posten.
     2. Der Gesamtbetrag der Rechnung stimmt mit OPERA (± 2 Cent).
     Sonst bleibt es ein Befund."""
-    kandidaten = [_netto_der_gruppen(roh, WIE_STEUER_GRUPPEN)]
+    kandidaten = [_netto_der(roh, "wie_steuer")]
     if not (rechnung.get("allowances") or roh.get("anzahlung_abzuege")):
         kandidaten.append(sum((_dez(z.get("lineextensionamountnet"))
                                for z in rechnung.get("lines") or []
                                if _dez(z.get("classifiedtaxcategorypercent")) == 0
-                               and str(z.get("tc_group") or "").upper() not in DURCHLAUF_GRUPPEN),
+                               and not _ist(z, "durchlauf", roh)),
                               Decimal(0)))
     if not any(c and abs(differenz - c) <= Decimal("0.02") for c in kandidaten):
         return False
@@ -928,7 +1046,7 @@ def pruefsummen(rechnung: dict) -> list[str]:
                 # mit denselben Bedingungen wie in der Klammer: Abweichung genau
                 # diese Buchungen UND Gesamtbetrag wie in OPERA. Paid Out fuehrt
                 # der Kopf ebenfalls nicht im Topf (siehe _kopf_gegenprobe_anzahlung).
-                durchlauf = _netto_der_gruppen(roh, DURCHLAUF_GRUPPEN)
+                durchlauf = _netto_der(roh, "durchlauf")
                 for satz in sorted(set(je_satz) | set(gebildet)):
                     a, b = gebildet.get(satz, Decimal(0)), _rund(je_satz.get(satz, Decimal(0)))
                     if satz == 0 and abs(a - b) > Decimal("0.02") and (

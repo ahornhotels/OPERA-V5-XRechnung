@@ -52,6 +52,10 @@ import hashlib as _hashlib  # noqa: E402
 SITZUNG_COOKIE = "sitzung_" + _hashlib.sha256(
     str(pfade.BASIS.resolve()).encode("utf-8")).hexdigest()[:10]
 seiten = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+# Codelisten aus app.json (Liste, Text, Zahl oder null) einheitlich anzeigen.
+seiten.env.filters["codeliste"] = lambda wert: ", ".join(xml_build.trx_code_liste(wert))
+seiten.env.filters["codefehler"] = lambda wert: xml_build.trx_codes_pruefen(wert)
+seiten.env.filters["codes_doppelt"] = lambda p: ", ".join(xml_build.codes_doppelt(p or {}))
 
 OEFFENTLICH = {"/login", "/health", "/static", "/favicon.ico"}
 
@@ -623,6 +627,8 @@ def detail(request: Request, bill_no: int, meldung: str = "",
         satz = store.rechnung(bill_no) or satz
     # Die Positionen so, wie sie im XML stehen — gerundet, Abschlaege getrennt.
     aufbereitet = xml_build.aufbereiten(daten) if daten else {}
+    # OPERA-Codes und Kopf zum Abgleich (1.8.0) — nur Anzeige.
+    abgleich = xml_build.codes_abgleich(daten) if daten else {}
     erlaubt = mailer.empfaenger_erlaubt(cfg, satz.get("empfaenger") or "")
     return seiten.TemplateResponse(request, "detail.html", _kontext(
         request, satz=satz, profil=profil, adressen=adressen, pruefung=pruefung,
@@ -635,6 +641,7 @@ def detail(request: Request, bill_no: int, meldung: str = "",
         positionsarten=opera.POSITIONSARTEN,
         versand_offen=ablauf.VERSAND_OFFEN in (satz.get("fehler") or ""),
         aufbereitet=aufbereitet,
+        abgleich=abgleich,
         blindkopien=mailer.blindkopien(cfg, float(satz.get("city_ledger") or 0) != 0),
         protokoll=store.protokoll_lesen(30, bill_no)))
 
@@ -1305,6 +1312,11 @@ async def konfiguration_speichern(request: Request):
         if sektion not in cfg:
             continue
         alt = cfg[sektion].get(feld)
+        # Codelisten (1.8.0) haben ihre eigene Pruefung weiter unten — die
+        # allgemeine Typbehandlung hielte eine von Hand eingetragene Zahl fuer
+        # ein Zahlenfeld und lehnte "9900, PO" als "keine Zahl" ab.
+        if sektion == "property" and feld in ("codes_durchlauf", "codes_wie_steuer"):
+            continue
         if (sektion, feld) in NICHT_LEEREN and not str(wert).strip():
             continue
         if isinstance(alt, bool):
@@ -1371,6 +1383,19 @@ async def konfiguration_speichern(request: Request):
         fehler_vorlage = opera.vorlage_pruefen(cfg["property"]["buyerreference_vorlage"])
         if fehler_vorlage:
             ungueltig.append(f"Vorlage für BT-10: {fehler_vorlage}")
+    # Codes fuer die Gegenprobe (1.8.0): beim Speichern pruefen, gross schreiben.
+    for _feld in ("codes_durchlauf", "codes_wie_steuer"):
+        if f"property.{_feld}" in formular:
+            _roh = str(formular[f"property.{_feld}"])
+            _cf = xml_build.trx_codes_pruefen(_roh)
+            if _cf:
+                ungueltig.append(f"{_feld}: {_cf}")
+            else:
+                cfg["property"][_feld] = xml_build.trx_code_liste(_roh)
+    _doppelt = xml_build.codes_doppelt(cfg["property"])
+    if _doppelt:
+        ungueltig.append("Ein Code kann nicht zugleich durchlaufender Posten und „wie eine Steuer“ sein: "
+                         + ", ".join(_doppelt))
     # BT-30/BT-33: nur von Hand; beim Speichern pruefen und vereinheitlichen.
     if "property.handelsregister" in formular:
         _hr = " ".join(str(formular["property.handelsregister"]).split())
