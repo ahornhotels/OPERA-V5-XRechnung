@@ -1566,7 +1566,8 @@ kandidaten = [
     {"bill_no": 900001, "issuedate": "2026-09-01", "total_gross": 400.0, "total_net": 350.0,
      "company_name": "Beispiel GmbH", "payee_name": "Beispiel GmbH", "account_code": 4711,
      "empfaenger_typ": "COMPANY", "empfaenger_land": "DE", "firmenbezug": "EMPFAENGER",
-     "leitweg_id": None, "kennzeichen": 0, "invoice_no": "1"},
+     "leitweg_id": None, "kennzeichen": 0, "invoice_no": "1",
+     "gastname": "Mustermann, Erika", "zimmer": "412"},
     # Firma nur an der Reservierung -> Pruefung
     {"bill_no": 900002, "issuedate": "2026-09-01", "total_gross": 300.0, "total_net": 260.0,
      "company_name": "Beispiel GmbH", "payee_name": "Herr Schulz", "account_code": None,
@@ -1722,6 +1723,16 @@ store.setzen(900006, empfaenger="", status="pruefung",
              fehler=ablauf.hinweis_dazu("Am Empfängerprofil ist kein Land gepflegt",
                                         ablauf.HINWEIS_OHNE_ADRESSE))
 store.setzen(900005, empfaenger="handarbeit@beispiel.de", status="bereit")
+# Gast und Zimmer kommen auch bei einem bekannten Beleg nach (Stand vor 1.10.0).
+pruefe(store.rechnung(900001).get("gastname") == "Mustermann, Erika"
+       and store.rechnung(900001).get("zimmer") == "412",
+       "Einlesen legt Gastname und Zimmer in der Arbeitsliste ab")
+pruefe(not store.rechnung(900005).get("gastname"), "ohne Gast bleibt das Feld leer")
+for _k in kandidaten:
+    if _k["bill_no"] == 900005:
+        _k.update(gastname="Nachtrag, Nora", zimmer="105")
+    if _k["bill_no"] == 900001:
+        _k.update(gastname=None)       # Gast in OPERA von der Reservierung genommen
 opera.kandidaten = lambda cfg, tage=30: kandidaten
 opera.empfaenger = _empfaenger_stub
 try:
@@ -1731,6 +1742,14 @@ finally:
 _nachher = {r["bill_no"]: r for r in store.liste()}
 pruefe(_zweit["neu"] == 0 and _zweit["bekannt"] > 0,
        f"zweites Einlesen legt nichts neu an ({_zweit})")
+pruefe(_nachher[900005].get("gastname") == "Nachtrag, Nora" and _nachher[900005].get("zimmer") == "105"
+       and _nachher[900005].get("empfaenger") == "handarbeit@beispiel.de"
+       and _nachher[900005].get("status") == "bereit",
+       "ein bekannter Beleg bekommt Gast und Zimmer nachgetragen, Handarbeit bleibt")
+pruefe(_nachher[900001].get("gastname") is None and _nachher[900001].get("zimmer") == "412",
+       "ein in OPERA entfernter Gast verschwindet auch aus der Liste")
+pruefe(900003 not in _nachher and 900004 not in _nachher,
+       "der Nachtrag legt keine aussortierten Belege an")
 pruefe((_nachher[900001].get("empfaenger") or "") == "rechnung900001@beispiel.de",
        f"die inzwischen gefundene Adresse kommt an ({_nachher[900001].get('empfaenger')})")
 pruefe("E-Mail" not in (_nachher[900001].get("fehler") or ""),
@@ -3751,6 +3770,8 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                                 "total_gross": 119.0, "kunde": _kunde,
                                 "city_ledger": 0.0, "firmenbezug": "EMPFAENGER"}, 0)
         store.setzen(_nr, empfaenger=_empf)
+    store.setzen(940001, gastname="Müller, Hans", zimmer="1412")
+    store.setzen(940002, gastname="Schmidt, Eva", zimmer="207")
     _echt_such = opera.suchen
     _stub_such = lambda cfg, begriff: (
         [{"bill_no": 940003, "invoice_no": "R-940003", "issuedate": "2026-05-02",
@@ -3773,6 +3794,69 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         pruefe([r["bill_no"] for r in store.liste(suche="b@andere")] == [940002],
                "und die Empfängeradresse")
         pruefe(store.liste(suche="gibtesnicht") == [], "ein Fehlgriff liefert nichts")
+        pruefe([r["bill_no"] for r in store.liste(suche="Schmidt")] == [940002],
+               "die Suche findet den Gastnamen")
+        pruefe([r["bill_no"] for r in store.liste(suche="Mueller")] == [940001],
+               "auch in der anderen Umlautschreibweise")
+        pruefe([r["bill_no"] for r in store.liste(suche="207")] == [940002],
+               "und die Zimmernummer")
+        pruefe(940001 not in [r["bill_no"] for r in store.liste(suche="412")],
+               "das Zimmer wird genau verglichen: 412 trifft nicht Zimmer 1412")
+        # Nachtrag fuer Altbestand: nur lesend, nichts anlegen.
+        with store.verbindung() as con:
+            con.execute("UPDATE rechnungen SET gast_gelesen = NULL, gastname = NULL, zimmer = NULL "
+                        "WHERE bill_no IN (940001, 940002)")
+            con.execute("UPDATE rechnungen SET gast_gelesen = '2026-01-01' "
+                        "WHERE bill_no NOT IN (940001, 940002)")
+        _gefragt = []
+
+        def _such_nach(cfg, begriff):
+            _gefragt.append(begriff)
+            if begriff == "940001":
+                return [{"bill_no": 940001, "gastname": "Müller, Hans", "zimmer": "1412"},
+                        {"bill_no": 99940001, "gastname": "Falsch", "zimmer": "1"}]
+            return []
+        opera.suchen = _such_nach
+        _vorher_n = len(store.liste(limit=100000))
+        _n = ablauf.anzeige_nachholen(cfg)
+        pruefe(_n == 2 and sorted(_gefragt) == ["940001", "940002"],
+               f"der Nachtrag fragt je Beleg ohne Gast einmal nach ({_gefragt})")
+        pruefe(store.rechnung(940001)["gastname"] == "Müller, Hans"
+               and store.rechnung(940001)["zimmer"] == "1412",
+               "und uebernimmt nur die Zeile mit genau dieser Nummer")
+        pruefe(store.rechnung(940002)["gast_gelesen"] and not store.rechnung(940002)["gastname"],
+               "ein Beleg, den OPERA nicht findet, wird vermerkt und nicht erneut gefragt")
+        pruefe(len(store.liste(limit=100000)) == _vorher_n and store.rechnung(99940001) is None,
+               "der Nachtrag legt nichts an")
+        _gefragt.clear()
+        pruefe(ablauf.anzeige_nachholen(cfg) == 0 and not _gefragt, "ein zweiter Lauf fragt nichts mehr")
+        with store.verbindung() as con:
+            con.execute("UPDATE rechnungen SET gast_gelesen = NULL WHERE bill_no IN (940001, 940002)")
+        opera.suchen = lambda cfg, begriff: (_ for _ in ()).throw(RuntimeError("ORA-12170"))
+        pruefe(ablauf.anzeige_nachholen(cfg) == 0
+               and store.rechnung(940001)["gast_gelesen"] is None,
+               "faellt OPERA aus, endet der Nachtrag und der naechste Lauf macht weiter")
+        opera.suchen = _stub_such
+        store.setzen(940002, gastname="Schmidt, Eva", zimmer="207")
+        store.setzen(940001, zimmer="A12")
+        pruefe(940001 in [r["bill_no"] for r in store.liste(suche="a12")],
+               "Zimmer ohne Ruecksicht auf Gross- und Kleinschreibung")
+        store.setzen(940001, zimmer="1412")
+        opera.suchen = _stub_such
+        store.setzen(940002, zimmer="940003")
+        _sz = klient.get("/?suche=940003").text
+        pruefe("gehören <strong>nicht</strong>" in _sz,
+               "trifft der Begriff ein Zimmer, sagt der OPERA-Abschnitt, dass seine Treffer Nummern sind")
+        pruefe("gehören <strong>nicht</strong>" not in klient.get("/?suche=940001").text,
+               "ohne Zimmertreffer kein solcher Hinweis")
+        store.setzen(940002, zimmer="207")
+        _sg = klient.get("/?suche=Schmidt").text
+        pruefe("Gast</a>" in _sg and "Zimmer</a>" in _sg
+               and "Schmidt, Eva" in _sg and ">207<" in _sg,
+               "die Uebersicht zeigt Gast und Zimmer als eigene Spalten")
+        _so = [r["bill_no"] for r in store.liste(sortieren="zimmer", richtung="auf")
+               if r["bill_no"] in (940001, 940002)]
+        pruefe(_so == [940002, 940001], f"nach Zimmer sortierbar, 207 vor 1412 ({_so})")
         _s = klient.get("/?suche=940001")
         pruefe("In OPERA gefunden" in _s.text, "die Seite zeigt auch die OPERA-Treffer")
         pruefe("steht schon in der Liste" in _s.text,

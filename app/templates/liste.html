@@ -129,8 +129,8 @@
   {% if bis %}<input type="hidden" name="bis" value="{{ bis }}">{% endif %}
   {% elif tage_gesetzt %}<input type="hidden" name="tage" value="{{ anzeige_tage }}">{% endif %}
   <label for="suchfeld">Rechnung suchen</label>
-  <input id="suchfeld" name="suche" value="{{ suche or '' }}" size="26"
-         placeholder="Rechnungsnummer, Kunde oder Empfänger"
+  <input id="suchfeld" name="suche" value="{{ suche or '' }}" size="34"
+         placeholder="Rechnungsnr., Kunde, Gast, Zimmer oder Empfänger"
          title="Sucht in der Arbeitsliste. Eine Nummer wird zusätzlich in OPERA gesucht.">
   <button class="haupt">Suchen</button>
   {% if suche %}<a class="knopf" href="/{% if status %}?status={{ status }}{% endif %}">Zurücksetzen</a>{% endif %}
@@ -152,16 +152,26 @@
    fuers Zeitfenster, beim Einlesen aussortiert oder nie eingelesen. Genau
    danach sucht jemand, der eine Nummer vom Kunden bekommen hat. #}
 <section class="karte opera-treffer">
-  <h2>In OPERA gefunden</h2>
+  <h2>In OPERA gefunden — Rechnungs- oder Belegnummer „{{ suche }}“</h2>
+  {# Seit 1.10.0 wird auch nach Zimmern gesucht, OPERA aber nur nach Nummern.
+     Wer "207" fuer Zimmer 207 eintippt, sieht hier sonst einen fremden Beleg
+     mit der Nummer 207 und holt ihn fuer den gesuchten in die Liste. #}
+  {% if rechnungen | selectattr('zimmer', 'equalto', suche) | list %}
+  <p class="pruefhinweis">„{{ suche }}“ ist auch eine Zimmernummer in der Liste oben. Die Belege
+    hier haben nur zufällig diese Rechnungs- oder Belegnummer — sie gehören <strong>nicht</strong>
+    zu Zimmer {{ suche }}.</p>
+  {% endif %}
   <table>
     <tr><th>Rechnung</th><th>Beleg</th><th>Datum</th><th>Kunde</th>
-        <th>Art</th><th class="zahl">Brutto</th><th></th></tr>
+        <th>Gast</th><th>Zimmer</th><th>Art</th><th class="zahl">Brutto</th><th></th></tr>
     {% for r in in_opera %}
     <tr>
       <td class="fest">{{ r.bill_no }}</td>
       <td class="fest klein">{{ r.invoice_no or '—' }}</td>
       <td class="fest">{{ r.issuedate }}</td>
       <td class="breit">{{ r.kunde or r.company_name or '—' }}</td>
+      <td>{{ r.gastname or '—' }}</td>
+      <td class="fest">{{ r.zimmer or '—' }}</td>
       <td class="klein">{{ r.document_type }} · {{ r.beleg_status }}
         {% if r.empfaenger_land %} · {{ r.empfaenger_land }}{% endif %}</td>
       <td class="zahl">{{ '%.2f'|format(r.total_gross or 0) }}</td>
@@ -201,6 +211,8 @@
     {{ kopf('bill_no', 'Rechnung') }}
     {{ kopf('issuedate', 'Datum') }}
     {{ kopf('kunde', 'Kunde') }}
+    {{ kopf('gastname', 'Gast') }}
+    {{ kopf('zimmer', 'Zimmer') }}
     {{ kopf('firmenbezug', 'Firmenbezug') }}
     {{ kopf('total_net', 'Netto', 'zahl') }}
     {{ kopf('total_gross', 'Brutto', 'zahl') }}
@@ -216,6 +228,8 @@
     <td class="fest"><a href="/rechnung/{{ r.bill_no }}?zurueck={{ zurueck_ziel|urlencode }}">{{ r.bill_no }}</a></td>
     <td class="fest">{{ r.issuedate or '' }}</td>
     <td class="breit">{{ r.kunde or '' }}</td>
+    <td>{{ r.gastname or '—' }}</td>
+    <td class="fest">{{ r.zimmer or '—' }}</td>
     <td class="klein">
       {% if r.firmenbezug == 'EMPFAENGER' %}Empfänger{% elif r.firmenbezug == 'RESERVIERUNG' %}<span class="pruefung">Reservierung</span>{% else %}—{% endif %}
       {% if r.empfaenger_typ %} · {{ r.empfaenger_typ }}{% endif %}
@@ -236,7 +250,7 @@
     <td class="klein fest">{{ r.faellig_ab or '' }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="9" class="leer">
+  <tr><td colspan="11" class="leer">
     {% if suche %}Kein Treffer in der Arbeitsliste für „{{ suche }}“.
     {% elif status %}Keine Rechnung im Status „{{ status_namen.get(status, status) }}“.
     {% else %}Noch nichts eingelesen.{% endif %}
