@@ -1273,6 +1273,30 @@ Läuft die Anwendung als Dienst, startet sie von selbst wieder — unter Windows
 über NSSM, unter Linux über systemd. Im Vordergrundbetrieb (`run.cmd` bzw.
 `run.sh`) muss sie von Hand neu gestartet werden.
 
+### Update ohne Internet (Windows)
+
+Hat der Server keinen Zugang zu GitHub, gibt es das Paket
+`OPERA-XRechnung-Offline-Update-<Version>.zip`. Es enthält alle drei Ausgaben
+(Standard, TBH, NoNetworkCheck), `update.cmd` und eine `ANLEITUNG.txt`. Kurz:
+Paket auf den Server kopieren und auspacken, `update.cmd` als Administrator
+starten, den Installationsordner angeben, die Ausgabe bestätigen (vorgeschlagen
+wird die installierte, erkannt an den Dateien selbst) und mit `j`
+einspielen.
+
+Es gilt dasselbe wie beim Update über die Oberfläche: Es wird derselbe Austausch
+benutzt, ganz oder gar nicht, mit Sicherung des alten Programms unter
+`data/sicherung-<Datum>`. Einstellungen, Daten, Protokolle, Erscheinungsbild,
+die Python-Umgebung und `nssm.exe` bleiben unberührt. Vorher prüft das Programm
+das Paket vollständig und, ob die Python-Umgebung alles hat, was die neue
+Fassung braucht. Fehlt etwas, bricht es ab, bevor es etwas ändert, denn ohne
+Internet lässt sich nichts nachinstallieren. Den Dienst hält es selbst an und
+startet ihn danach wieder.
+
+Gebaut wird das Paket aus dem veröffentlichten Repository mit
+`python3 tools/offline_paket.py <Klon> <Zielordner>`, aus jedem Zweig per
+`git archive`. Es enthält also genau das, was das Online-Update eingespielt
+hätte.
+
 Der Ordner `install` enthält daneben `dienst_einrichten` und `dienst_entfernen`
 (jeweils `.cmd` für Windows, `.sh` für Linux), falls der Dienst einmal neu
 aufgesetzt werden muss.
