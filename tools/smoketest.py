@@ -9314,6 +9314,255 @@ try:
 finally:
     _c = config.laden(); _c["mail"]["erlaubte_empfaenger"] = _vor_ee; config.speichern(_c)
 
+# ── Update ohne Internet (tools/offline_update.py, tools/offline_paket.py) ──
+import zipfile as _zf_off, io as _io_off, subprocess as _sp_off
+sys.path.insert(0, str(BASE / "tools"))
+import offline_update as _ou, offline_paket as _op
+from app import austausch as _aus
+pruefe(updater.PROGRAMM is _aus.PROGRAMM and updater._austausch_an_ort.__module__ == "app.updater",
+       "Online- und Offline-Update tauschen nach derselben Liste aus (app/austausch.py)")
+_off = pathlib.Path(tempfile.mkdtemp(prefix="offline-"))
+
+
+def _off_baum(wurzel, version, extra=None, req=None):
+    for bereich in ("app", "sql"):
+        for rel in _aus.dateien(BASE, bereich):
+            d = wurzel / rel; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(BASE / rel, d)
+    (wurzel / "VERSION").write_text(version + "\n", encoding="utf-8")
+    (wurzel / "requirements.txt").write_text(req if req is not None else (BASE / "requirements.txt").read_text(encoding="utf-8"), encoding="utf-8")
+    for rel, inhalt in (extra or {}).items():
+        d = wurzel / rel; d.parent.mkdir(parents=True, exist_ok=True); d.write_text(inhalt, encoding="utf-8")
+
+
+def _off_zip(version, extra=None, req=None, ohne=(), boese=False):
+    q = pathlib.Path(tempfile.mkdtemp(dir=_off)); _off_baum(q, version, extra, req)
+    z = _off / f"r-{version}-{len(list(_off.iterdir()))}.zip"
+    with _zf_off.ZipFile(z, "w") as zz:
+        for f in sorted(q.rglob("*")):
+            rel = f.relative_to(q).as_posix()
+            if f.is_file() and rel not in ohne and "__pycache__" not in rel:
+                zz.write(f, "OPERA-XRechnung-main/" + rel)
+        if boese:
+            zz.writestr("OPERA-XRechnung-main/../boese.txt", "x")
+    return z
+
+
+_inst = _off / "inst"
+_off_baum(_inst, "1.0.0", {"app/alt_entfallen.py": "# alt\n", "config/app.json": '{"update": {"zweig": "TBH"}}',
+                           "data/rechnungen.db": "BESTAND", "logs/a.log": "LOG", "install/nssm.exe": "NSSM",
+                           ".venv/pyvenv.cfg": "home = x", "branding/stil.css": "body{}", "validation/v.jar": "JAR"})
+_ou.python_der_installation = lambda ziel: pathlib.Path(sys.executable)
+_unberuehrt = {r: (_inst / r).read_bytes() for r in ("config/app.json", "data/rechnungen.db", "logs/a.log",
+               "install/nssm.exe", ".venv/pyvenv.cfg", "branding/stil.css", "validation/v.jar")}
+
+
+def _off_lauf(*args):
+    _puf = _io_off.StringIO(); _alt_out = sys.stdout; sys.stdout = _puf
+    try:
+        rc = _ou.main([*args, "--ziel", str(_inst), "--ja"])
+    finally:
+        sys.stdout = _alt_out
+    return rc, _puf.getvalue()
+
+
+_rc, _txt = _off_lauf(str(_off_zip("9.9.9", {"app/neu_offline.py": "# neu\n"})))
+pruefe(_rc == 0 and (_inst / "VERSION").read_text().strip() == "9.9.9" and (_inst / "app/neu_offline.py").exists()
+       and not (_inst / "app/alt_entfallen.py").exists(), "Offline-Update: eingespielt, Neues da, Entfallenes weg")
+pruefe(all((_inst / r).read_bytes() == b for r, b in _unberuehrt.items()),
+       "Offline-Update: config, data, logs, .venv, branding, validation und nssm.exe unberuehrt")
+_sich = sorted((_inst / "data").glob("sicherung-*"))
+pruefe(len(_sich) == 1 and (_sich[0] / "app/alt_entfallen.py").exists() and (_sich[0] / "app.json").exists()
+       and (_sich[0] / "VERSION").read_text().strip() == "1.0.0",
+       "Offline-Update: altes Programm und app.json gesichert")
+_st = json.loads((_inst / "data/update_stand.json").read_text())
+pruefe(_st.get("sha") == "" and _st.get("quelle") == "offline" and _st.get("version") == "9.9.9",
+       "Offline-Update: Stand vermerkt, alte Commit-Kennung verworfen")
+pruefe(not any(p.name.startswith((".offline-update", ".aktualisierung")) for p in _inst.iterdir()),
+       "Offline-Update: keine Arbeitsordner bleiben liegen")
+pruefe("Es lief kein Dienst" in _txt, "Offline-Update: ohne Dienst der Hinweis zum Neustart")
+
+_vorher = {p.relative_to(_inst).as_posix(): p.read_bytes() for p in _inst.rglob("*") if p.is_file()}
+
+
+def _off_unveraendert():
+    return {p.relative_to(_inst).as_posix(): p.read_bytes() for p in _inst.rglob("*") if p.is_file()} == _vorher
+
+
+_rc, _txt = _off_lauf(str(_off_zip("2.0.0")))
+pruefe(_rc == 1 and "aelter" in _txt and _off_unveraendert(), "Offline-Update: aelteres Paket abgelehnt, nichts geaendert")
+_rc, _txt = _off_lauf(str(_off_zip("9.9.10", boese=True)))
+pruefe(_rc == 1 and "unzulaessigen Pfad" in _txt and _off_unveraendert() and not (_off / "boese.txt").exists(),
+       "Offline-Update: Pfad aus dem Ordner heraus abgelehnt")
+_rc, _txt = _off_lauf(str(_off_zip("9.9.10", req="fastapi>=0.1\ngibtsnicht-paket-xyz>=1.0\n")))
+pruefe(_rc == 1 and "gibtsnicht-paket-xyz" in _txt and _off_unveraendert(),
+       "Offline-Update: fehlendes Python-Paket bricht vor jeder Aenderung ab")
+_rc, _txt = _off_lauf(str(_off_zip("9.9.10", req="fastapi>=999.0\n")))
+pruefe(_rc == 1 and "gebraucht: ab 999.0" in _txt and _off_unveraendert(), "Offline-Update: zu altes Python-Paket ebenso")
+_kaputt = _off / "kaputt.zip"; _kaputt.write_bytes(b"PK\x03\x04kein zip")
+_rc, _txt = _off_lauf(str(_kaputt))
+pruefe(_rc == 1 and "nicht lesbar" in _txt and _off_unveraendert(), "Offline-Update: beschaedigtes ZIP abgelehnt")
+_rc, _txt = _off_lauf(str(_off_zip("9.9.10", ohne=("app/austausch.py",))))
+pruefe(_rc == 0 and (_inst / "VERSION").read_text().strip() == "9.9.10",
+       "Offline-Update: ZIP ohne Austausch-Logik nimmt die neben dem Programm")
+(_inst / ".git").mkdir()
+_rc, _txt = _off_lauf(str(_off_zip("9.9.11")))
+pruefe(_rc == 1 and "Entwicklungsordner" in _txt and (_inst / "VERSION").read_text().strip() == "9.9.10",
+       "Offline-Update: Ordner mit .git wird nicht ueberschrieben")
+(_inst / ".git").rmdir()
+_rel = _off / "releases"; _rel.mkdir()
+for _z in ("main", "TBH", "NoNetworkCheck_dangerous"):
+    (_rel / f"OPERA-XRechnung-9.9.12-{_z}.zip").write_bytes(b"")
+_echt_frage = _ou._frage
+_ou._frage = lambda text: ""
+try:
+    pruefe(_ou.paket_waehlen(_rel, "", "TBH")[1] == "TBH" and _ou.paket_waehlen(_rel, "3", "TBH")[1] == "NoNetworkCheck_dangerous",
+           "Offline-Update: schlaegt die installierte Ausgabe vor, Ziffer waehlt")
+    try:
+        _ou.paket_waehlen(_rel, "", "")
+        pruefe(False, "Offline-Update: ohne Vorschlag und ohne Eingabe keine Auswahl")
+    except _ou.OfflineFehler:
+        pruefe(True, "Offline-Update: ohne Vorschlag und ohne Eingabe keine Auswahl")
+finally:
+    _ou._frage = _echt_frage
+
+_rest = _off / "rest"; (_rest / ".aktualisierung.alt" / "a" / "b").mkdir(parents=True)
+(_rest / ".aktualisierung.alt" / "a" / "x.py").write_text("x")
+_ou.leere_reste_entfernen(_rest)
+pruefe((_rest / ".aktualisierung.alt" / "a" / "x.py").exists() and not (_rest / ".aktualisierung.alt" / "a" / "b").exists(),
+       "Offline-Update: Aufraeumen entfernt nur leere Ordner, keine Dateien")
+if os.name != "nt" and os.geteuid() != 0:
+    (_rest / ".aktualisierung.alt" / "a" / "x.py").unlink()
+    (_rest / ".aktualisierung.alt" / "a" / "z").mkdir(); (_rest / ".aktualisierung.alt" / "a" / "z" / "y.py").write_text("y")
+    os.chmod(_rest / ".aktualisierung.alt" / "a" / "z", 0)
+    try:
+        pruefe(_ou.altdateien_liegen(_rest), "Offline-Update: unlesbarer Ordner zaehlt als Altdateien")
+    finally:
+        os.chmod(_rest / ".aktualisierung.alt" / "a" / "z", 0o755)
+_echt_d0 = _ou.dienst_der_installation
+_ed = _off / "ed"; (_ed / "app").mkdir(parents=True)
+(_ed / "app/auth.py").write_text("def x(): pass\n")
+_e1 = _ou.ausgabe_der_installation(_ed)
+(_ed / "app/monatsbericht.py").write_text("#\n")
+_e2 = _ou.ausgabe_der_installation(_ed)
+(_ed / "app/auth.py").write_text("def netzfilter_aktiv(server):\n    return True\n")
+pruefe((_e1, _e2, _ou.ausgabe_der_installation(_ed)) == ("main", "TBH", "NoNetworkCheck_dangerous"),
+       "Offline-Update: Ausgabe an den Dateien erkannt (Standard, TBH, NoNetworkCheck)")
+_echt_sp = _ou.subprocess.run
+for _aus_sc, _soll in ((b"SERVICE_NAME: X\r\n        STATE              : 4  RUNNING\r\n", 4),
+                       (b"SERVICE_NAME: X\r\n        STATUS             : 1  STOPPED\r\n", 1),
+                       (b"Fehler", 0)):
+    _ou.subprocess.run = lambda *a, _o=_aus_sc, **k: type("R", (), {"stdout": _o, "returncode": 0})()
+    pruefe(_ou.zustand("X") == _soll, f"Offline-Update: sc-Zustand erkannt ({_aus_sc[:40]!r})")
+_ou.subprocess.run = _echt_sp
+(_inst / "config/app.json").write_text('{"update": {"zweig": "TBH"}}')
+_echt_ad = _ou.ausgabe_der_installation
+_ou.ausgabe_der_installation = lambda ziel: "main"      # Stand ohne Merkmale, wie vor 1.4.2/1.5.1
+try:
+    _rc, _txt = _off_lauf("--paket-ordner", str(_off / "leer"), "--ausgabe", "1")
+finally:
+    _ou.ausgabe_der_installation = _echt_ad
+pruefe("Ausgabe TBH" in _txt, "Offline-Update: alte TBH-Anlage ohne Merkmal an der Konfiguration erkannt")
+(_inst / ".aktualisierung.alt" / "app").mkdir(parents=True)
+(_inst / ".aktualisierung.alt" / "app" / "alt.py").write_text("# alt\n")
+_ou.dienst_der_installation = lambda ziel: (_ for _ in ()).throw(AssertionError("Dienst angefasst"))
+try:
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11")))
+    pruefe(_rc == 1 and "abgebrochenen Austausch" in _txt and "nicht angehalten" in _txt,
+           "Offline-Update: liegengebliebenes .aktualisierung.alt -> Abbruch vor dem Dienststopp")
+finally:
+    _ou.dienst_der_installation = _echt_d0
+    shutil.rmtree(_inst / ".aktualisierung.alt")
+_echt_code = _ou._PRUEF_CODE
+_ou._PRUEF_CODE = "import sys; sys.exit(3)"
+try:
+    _ou.abhaengigkeiten_fehlen({"requirements.txt": b"fastapi\n"}, pathlib.Path(sys.executable))
+    pruefe(False, "Offline-Update: scheiternde Paketpruefung bricht ab")
+except _ou.OfflineFehler:
+    pruefe(True, "Offline-Update: scheiternde Paketpruefung bricht ab")
+finally:
+    _ou._PRUEF_CODE = _echt_code
+import signal as _sig_off
+_sigint_vorher = _sig_off.getsignal(_sig_off.SIGINT)
+_echt_d = (_ou.dienst_der_installation, _ou.dienst_aktiv, _ou.dienst_anhalten, _ou.dienst_starten)
+_gestartet = []
+_ou.dienst_der_installation = lambda ziel: "OperaXRechnung-T"
+_ou.dienst_aktiv = lambda d: True
+_ou.dienst_anhalten = lambda d: None
+try:
+    _ou.dienst_starten = lambda d: (_gestartet.append(d), True)[1]
+    _boes = ('def sichern(b, q, s):\n    s.mkdir(parents=True, exist_ok=True)\n'
+             'def austausch_an_ort(b, q):\n    (b / ".aktualisierung.alt").mkdir()\n    return [], "Rueckweg ist nur teilweise gelungen"\n')
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11", {"app/austausch.py": _boes})))
+    pruefe(_rc == 1 and not _gestartet and "bleibt deshalb angehalten" in _txt,
+           "Offline-Update: nach gescheitertem Rueckweg bleibt der Dienst aus")
+    shutil.rmtree(_inst / ".aktualisierung.alt", ignore_errors=True)
+    for _boes2, _was in (('def sichern(b, q, s):\n    s.mkdir(parents=True, exist_ok=True)\n'
+                          'def austausch_an_ort(b, q):\n    (b / ".aktualisierung.alt").mkdir()\n'
+                          '    (b / ".aktualisierung.alt" / "alt.py").write_text("x")\n    return [], "anders formuliert"\n',
+                          "andere Meldung"),
+                         ('def sichern(b, q, s):\n    s.mkdir(parents=True, exist_ok=True)\n'
+                          'def austausch_an_ort(b, q):\n    (b / ".aktualisierung.alt").mkdir()\n    raise TypeError("kaputt")\n',
+                          "Ausnahme")):
+        _gestartet.clear()
+        _rc, _txt = _off_lauf(str(_off_zip("9.9.11", {"app/austausch.py": _boes2})))
+        pruefe(_rc == 1 and not _gestartet and "bleibt deshalb angehalten" in _txt,
+               f"Offline-Update: liegengebliebene Altdateien ({_was}) -> Dienst bleibt aus")
+        shutil.rmtree(_inst / ".aktualisierung.alt", ignore_errors=True)
+    _leer = ('def sichern(b, q, s):\n    s.mkdir(parents=True, exist_ok=True)\n'
+             'def austausch_an_ort(b, q):\n    (b / ".aktualisierung.alt" / "leer").mkdir(parents=True)\n'
+             '    return [], "Aktualisierung abgebrochen (x). Alles wurde zurueckgerollt"\n')
+    _gestartet.clear()
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11", {"app/austausch.py": _leer})))
+    pruefe(_rc == 1 and _gestartet == ["OperaXRechnung-T"] and "bleibt deshalb angehalten" not in _txt,
+           "Offline-Update: nur leere Ordner zurueckgeblieben -> Dienst startet wieder")
+    _gestartet.clear()
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11")))
+    pruefe(_rc == 0 and not (_inst / ".aktualisierung.alt").exists(),
+           "Offline-Update: leerer Rest von .aktualisierung.alt wird weggeraeumt")
+    _gestartet.clear()
+    pruefe(_sig_off.getsignal(_sig_off.SIGINT) is _sigint_vorher, "Offline-Update: Strg+C danach wieder wie vorher")
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11")))
+    pruefe(_rc == 0 and _gestartet == ["OperaXRechnung-T"] and "gestartet" in _txt,
+           "Offline-Update: Dienst angehalten und wieder gestartet")
+    _ou.dienst_starten = lambda d: False
+    _rc, _txt = _off_lauf(str(_off_zip("9.9.11")))
+    pruefe(_rc == 3 and "laeuft nicht" in _txt, "Offline-Update: eingespielt, Dienst startet nicht -> Rueckgabe 3")
+finally:
+    _ou.dienst_der_installation, _ou.dienst_aktiv, _ou.dienst_anhalten, _ou.dienst_starten = _echt_d
+pruefe('"%CODE%"=="3"' in (BASE / "install/offline/update.cmd").read_text(encoding="utf-8"),
+       "update.cmd meldet Rueckgabe 3 eigens")
+
+# Paketbau aus einem git-Klon mit drei Zweigen
+_grepo = _off / "repo"; _off_baum(_grepo, "9.9.12")
+for _rel2 in ("install/offline/update.cmd", "install/offline/ANLEITUNG.txt", "tools/offline_update.py"):
+    (_grepo / _rel2).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(BASE / _rel2, _grepo / _rel2)
+_g = ["git", "-C", str(_grepo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+try:
+    _sp_off.run(["git", "init", "-q", "-b", "main", str(_grepo)], check=True, capture_output=True)
+    _sp_off.run(_g + ["add", "-A"], check=True, capture_output=True)
+    _sp_off.run(_g + ["commit", "-q", "-m", "t"], check=True, capture_output=True)
+    for _z in ("TBH", "NoNetworkCheck_dangerous"):
+        _sp_off.run(_g + ["branch", _z], check=True, capture_output=True)
+    _pak = _op.bauen(_grepo, _off / "paket", lokal=True)
+    with _zf_off.ZipFile(_pak) as _zp:
+        _nm = set(_zp.namelist()); _kopf = "OPERA-XRechnung-Offline-Update-9.9.12/"
+        _cmd = _zp.read(_kopf + "update.cmd")
+        _anl = _zp.read(_kopf + "ANLEITUNG.txt").decode("utf-8-sig")
+    pruefe({_kopf + f"releases/OPERA-XRechnung-9.9.12-{z}.zip" for z in ("main", "TBH", "NoNetworkCheck_dangerous")} <= _nm
+           and _kopf + "werkzeug/tools/offline_update.py" in _nm and _kopf + "werkzeug/app/austausch.py" in _nm,
+           "Offline-Paket: drei Ausgaben und das Werkzeug")
+    pruefe(b"\r\n" in _cmd and b"\n" not in _cmd.replace(b"\r\n", b"") and b"9.9.12" in _cmd and b"{VERSION}" not in _cmd,
+           "Offline-Paket: update.cmd mit Windows-Zeilenenden und Version")
+    pruefe("9.9.12" in _anl and "{" not in _anl and "OPERA-XRechnung-9.9.12-TBH.zip" in _anl,
+           "Offline-Paket: Anleitung ausgefuellt")
+    _rc, _txt = _off_lauf("--paket-ordner", str(_off / "paket" / "OPERA-XRechnung-Offline-Update-9.9.12" / "releases"),
+                          "--ausgabe", "2")
+    pruefe(_rc == 0 and (_inst / "VERSION").read_text().strip() == "9.9.12",
+           "Offline-Paket: das gebaute Paket laesst sich einspielen")
+except (OSError, _sp_off.CalledProcessError) as _e:
+    pruefe(False, f"Offline-Paket liess sich nicht bauen: {_e}")
+shutil.rmtree(_off, ignore_errors=True)
+
 print()
 if fehler:
     print(f"{len(fehler)} Punkt(e) offen:")
