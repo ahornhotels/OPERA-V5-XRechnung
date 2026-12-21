@@ -190,6 +190,13 @@ SOLL_SPALTEN = {
         # kein zweiter Versand, ein Mensch sieht nach.
         "storno_versand": "TEXT",
         "storno_am": "TEXT",
+        # Gast der Reservierung und Zimmer, fuer Anzeige und Suche in der
+        # Uebersicht. Abgeleitet aus OPERA, beim Einlesen nachgetragen.
+        "gastname": "TEXT", "zimmer": "TEXT",
+        # Wann Gast und Zimmer zuletzt aus OPERA kamen. Leer heisst: noch nie —
+        # dann holt ablauf.anzeige_nachholen sie schrittweise nach. Ohne den
+        # Vermerk fragte der Nachtrag bei jeder Gruppe ohne Gast erneut nach.
+        "gast_gelesen": "TEXT",
         "empfaenger": "TEXT", "status": "TEXT", "xml_pfad": "TEXT",
         "fehler": "TEXT", "zuerst_gesehen": "TEXT", "faellig_ab": "TEXT",
         "gesendet_am": "TEXT",
@@ -251,15 +258,58 @@ def rechnung_anlegen(row: dict, wartezeit_minuten: int) -> bool:
             """INSERT INTO rechnungen
                (bill_no, resort, invoice_no, issuedate, total_net, total_gross,
                 kunde, leitweg_id, firmenbezug, empfaenger_typ, empfaenger_land,
-                city_ledger, name_id, status, zuerst_gesehen, faellig_ab)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'neu', ?, ?)""",
+                city_ledger, name_id, gastname, zimmer, gast_gelesen, status,
+                zuerst_gesehen, faellig_ab)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'neu', ?, ?)""",
             (row["bill_no"], row.get("resort"), row.get("invoice_no"),
              row.get("issuedate"), row.get("total_net"), row.get("total_gross"),
              row.get("kunde"), row.get("leitweg_id"), row.get("firmenbezug"),
              row.get("empfaenger_typ"), row.get("empfaenger_land"),
-             row.get("city_ledger"), row.get("name_id"), jetzt(), faellig),
+             row.get("city_ledger"), row.get("name_id"),
+             row.get("gastname") or None, row.get("zimmer") or None,
+             # Kam die Zeile aus einer Abfrage mit Gast und Zimmer, sind sie
+             # gelesen — auch wenn leer (Gruppe ohne Gast).
+             jetzt() if ("gastname" in row or "zimmer" in row) else None,
+             jetzt(), faellig),
         )
     return True
+
+
+def anzeige_nachtragen(zeilen: list[dict]) -> int:
+    """Gast und Zimmer aus OPERA-Zeilen in BEKANNTE Belege uebernehmen.
+    Unbekannte Nummern bleiben unberuehrt (es wird nichts angelegt). Leere
+    Werte aus OPERA leeren auch das Feld — sonst bliebe ein entfernter Gast
+    stehen und wuerde weiter gefunden. Gibt die Zahl geaenderter Belege zurueck."""
+    werte = []
+    for z in zeilen or []:
+        if not z.get("bill_no"):
+            continue
+        gast = str(z.get("gastname") or "").strip() or None
+        zimmer = str(z.get("zimmer") or "").strip() or None
+        werte.append((gast, zimmer, jetzt(), int(z["bill_no"]), gast or "", zimmer or ""))
+    if not werte:
+        return 0
+    with verbindung() as con:
+        vorher = con.total_changes
+        con.executemany(
+            """UPDATE rechnungen SET gastname = ?, zimmer = ?, gast_gelesen = ?
+                WHERE bill_no = ?
+                  AND (IFNULL(gastname, '') <> ? OR IFNULL(zimmer, '') <> ?
+                       OR gast_gelesen IS NULL)""", werte)
+        return con.total_changes - vorher
+
+
+def ohne_gast_gelesen(hoechstens: int) -> list[int]:
+    """Belege, fuer die Gast und Zimmer noch nie aus OPERA kamen — neueste zuerst."""
+    with verbindung() as con:
+        return [r[0] for r in con.execute(
+            "SELECT bill_no FROM rechnungen WHERE gast_gelesen IS NULL "
+            "ORDER BY bill_no DESC LIMIT ?", (int(hoechstens),))]
+
+
+def gast_gelesen_vermerken(bill_no: int) -> None:
+    """In OPERA nicht (mehr) zu finden: nicht bei jedem Lauf erneut fragen."""
+    setzen(bill_no, gast_gelesen=jetzt())
 
 
 def rechnung(bill_no: int) -> dict | None:
@@ -276,6 +326,7 @@ SORTIERBAR = {
     "firmenbezug": "firmenbezug", "total_net": "total_net",
     "total_gross": "total_gross", "empfaenger": "empfaenger",
     "status": "status", "faellig_ab": "faellig_ab",
+    "gastname": "gastname", "zimmer": "zimmer",
 }
 
 
@@ -309,17 +360,22 @@ def liste(status: str | None = None, limit: int = 300,
         args.append(status)
     begriff = (suche or "").strip()
     if begriff:
-        # Rechnungsnummer, Belegnummer, Kunde, Empfaenger und Kaeuferreferenz.
+        # Rechnungsnummer, Belegnummer, Kunde, Empfaenger, Kaeuferreferenz,
+        # Gastname und Zimmer.
         # Wer eine Nummer sucht, hat sie meist vollstaendig; wer einen Namen
         # sucht, selten — deshalb ueberall LIKE.
         felder = ("CAST(bill_no AS TEXT)", "invoice_no", "kunde",
-                  "empfaenger", "buyerreference")
+                  "empfaenger", "buyerreference", "gastname")
         # Auch in der anderen Schreibweise: Die Liste zeigt seit 1.5.4 den
         # Alternate Name ("Müller"), in OPERA steht oft "Mueller".
         varianten = umlaut_varianten(begriff)
         bedingungen.append("(" + " OR ".join(f"{f} LIKE ?" for f in felder
                                              for _ in varianten) + ")")
         args += [f"%{v}%" for _ in felder for v in varianten]
+        # Das Zimmer genau: "12" soll Zimmer 12 finden, nicht 112, 1207 und
+        # jede Rechnungsnummer mit einer 12 darin (die findet LIKE oben ohnehin).
+        bedingungen[-1] = bedingungen[-1][:-1] + " OR zimmer = ? COLLATE NOCASE)"
+        args.append(begriff)
     if bedingungen:
         sql += " WHERE " + " AND ".join(bedingungen)
     spalte = SORTIERBAR.get(sortieren or "")
@@ -327,7 +383,10 @@ def liste(status: str | None = None, limit: int = 300,
     if spalte:
         # Leere Felder ans Ende, egal in welcher Richtung — eine Liste, die
         # mit zwanzig Leerzeilen beginnt, beantwortet keine Frage.
-        sql += f" ORDER BY (({spalte} IS NULL) OR ({spalte} = '')), {spalte} {ab}, bill_no DESC"
+        # Zimmer erst nach Laenge: als Text kaeme "1412" vor "207".
+        wert = (f"LENGTH({spalte}) {ab}, {spalte}" if spalte == "zimmer"
+                else f"{spalte} COLLATE NOCASE" if spalte == "gastname" else spalte)
+        sql += f" ORDER BY (({spalte} IS NULL) OR ({spalte} = '')), {wert} {ab}, bill_no DESC"
     else:
         sql += " ORDER BY issuedate DESC, bill_no DESC"
     sql += " LIMIT ?"

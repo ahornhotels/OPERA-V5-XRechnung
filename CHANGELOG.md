@@ -29,6 +29,25 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.10.0] – 2026-12-21
+
+### Neu: Gast und Zimmer in der Rechnungsübersicht
+
+- Die Übersicht hat zwei neue Spalten **Gast** und **Zimmer**, beide
+  sortierbar (Zimmer numerisch: 207 vor 1412). Auch die Treffer „In OPERA
+  gefunden“ zeigen sie.
+- Die Suche findet den Gastnamen (auch in der anderen Umlautschreibweise) und
+  die Zimmernummer. Das Zimmer wird genau verglichen.
+- Gast ist der Gast der Reservierung, nicht der Zahler — dieselbe Quelle wie
+  die Gastzeile der XRechnung. Bei Gruppen höchstens der Gast der
+  Hauptreservierung; bei Pseudozimmern (PM-Konto) bleibt das Zimmer leer.
+- Die Arbeitsliste bekommt beim Start die Spalten `gastname`, `zimmer` und
+  `gast_gelesen` (automatisch, nichts zu tun). Bereits eingelesene
+  Rechnungen, auch versendete und ältere, bekommen beide Felder von selbst:
+  je Einlesen bis zu 200, nur lesend über die Rechnungsnummer. Dabei wird
+  nichts neu angelegt; Handeinträge bleiben unberührt.
+- An der OPERA-Datenbank ändert sich nichts; es wird nur zusätzlich gelesen.
+
 ## [1.9.0] – 2026-12-21
 
 ### Neu: Update ohne Internet (Windows)

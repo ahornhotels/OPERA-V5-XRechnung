@@ -235,8 +235,18 @@ Die Suche geht weiter über alles.
 ### Eine bestimmte Rechnung suchen
 
 Über dem Filter steht ein Suchfeld. Es durchsucht die Arbeitsliste nach
-Rechnungsnummer, Belegnummer, Kunde, Empfängeradresse und Käuferreferenz —
-überall genügt ein Teil des Wortes.
+Rechnungsnummer, Belegnummer, Kunde, Gastname, Empfängeradresse und
+Käuferreferenz — überall genügt ein Teil des Wortes. Die **Zimmernummer**
+wird genau verglichen: „12“ findet Zimmer 12, nicht 112 oder 1207.
+
+Die Spalten **Gast** und **Zimmer** zeigen den Gast der Reservierung (nicht
+den Zahler) und sein Zimmer. Bei Gruppen steht dort höchstens der Gast der
+Hauptreservierung, nicht jeder Teilnehmer; bei einem Pseudozimmer (PM-Konto)
+bleibt das Zimmer leer. Für Rechnungen, die vor Version 1.10.0 eingelesen
+wurden, werden beide Felder von selbst nachgetragen: bei jedem Einlesen bis zu
+200 Rechnungen, neueste zuerst. Dafür muss nichts getan werden — insbesondere
+nicht mit größerem Zeitraum einlesen, das holte alte Rechnungen neu in die
+Liste.
 
 **Enthält der Suchbegriff eine Zahl, wird zusätzlich in OPERA gesucht.** Das
 ist der Weg zu einer Rechnung, die gar nicht in der Liste steht: weil sie
