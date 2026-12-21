@@ -1008,6 +1008,7 @@ def pruefsummen(rechnung: dict) -> list[str]:
     # Kopf in sich aufgeht (Summe der Buckets = Kopfnetto) und keine Anzahlung
     # im Spiel ist — mit Anzahlung traegt der Kopf nur den Rest.
     kopfbuckets = roh.get("tax_kopf") or []
+    gegenprobe_lief = False
     if kopfbuckets and not (rechnung.get("deposits") or []):
         je_satz: dict[Decimal, Decimal] = {}
         for b in kopfbuckets:
@@ -1035,6 +1036,7 @@ def pruefsummen(rechnung: dict) -> list[str]:
                             "Positionen (%s) — die Gegenprobe gegen den Kopf bleibt aus",
                             sorted(kopf_saetze), sorted(doku_saetze))
             else:
+                gegenprobe_lief = True
                 # Aeltere OPERA fuehrt die City Tax wie eine Steuer: nicht in
                 # TOTAL_NET und in KEINEM Steuertopf, auf der Rechnung aber als
                 # Position ohne Umsatzsteuer (0 %). Gemeldet aus einem frisch
@@ -1062,6 +1064,20 @@ def pruefsummen(rechnung: dict) -> list[str]:
                             f"Steuersatz {satz} %: Die Positionen ergeben {a}, der Rechnungskopf in "
                             f"OPERA fuehrt {b}. Bitte in OPERA prüfen.")
     fehler.extend(_kopf_gegenprobe_anzahlung(roh))
+    # Steuersatz aus dem Betrag (opera.saetze_aus_betrag, 1.10.1): sicher nur,
+    # weil die Gegenprobe gegen den Kopf ihn bestaetigt. Lief sie nicht (Anzahlung
+    # im Spiel, Kopf geht nicht auf, Saetze ohne Ueberschneidung), wird nicht
+    # versendet — sonst ginge ein abgeleiteter Satz ungeprueft hinaus.
+    # Mit Anzahlung vergleicht _kopf_gegenprobe_anzahlung die Positionen je
+    # Satz gegen den Kopf — das ist dieselbe Bestaetigung.
+    if roh.get("anzahlung_abzuege") and roh.get("tax_kopf") and not roh.get("verrechnung"):
+        gegenprobe_lief = True
+    abgeleitet = [z for z in roh.get("lines") or [] if z.get("satz_aus_betrag")]
+    if abgeleitet and not gegenprobe_lief:
+        fehler.append(
+            f"Steuersatz: An {len(abgeleitet)} Position(en) trägt die Buchung in OPERA keinen "
+            "Steuersatz; er wurde aus dem Betrag ermittelt, ließ sich aber nicht gegen den "
+            "Rechnungskopf prüfen. Bitte in OPERA prüfen (Steuer-Konfiguration der Umsatzcodes).")
     # Nullbelege: Gesamtbetrag 0,00, aber eine City-Ledger-Zahlung dagegen.
     # In der Zielmenge drei Stueck in 90 Tagen — vermutlich Ausgleichs- oder
     # Umbuchungspaare. Daraus entstuende eine Rechnung ueber 0,00 EUR mit einem

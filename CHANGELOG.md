@@ -29,6 +29,27 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.10.1] – 2026-12-21
+
+### Behoben: Steuersatz der Position fehlte, keine Rechnung ging hinaus
+
+- In einem Haus kam an keiner Buchung ein Steuersatz an — weder aus dem Text
+  der Buchung (`TAX_ELEMENTS`) noch aus der Generates-Konfiguration. Die
+  Position stand dann mit 0 %, die Gegenprobe gegen den OPERA-Kopf hielt
+  jede Rechnung an („Steuersatz 0.00 %: Die Positionen ergeben 0.93, der
+  Rechnungskopf in OPERA führt 0.00“).
+- Ursache: Das Haus führt den Satz an der Buchung als „` 7%Prices`“, mit einem
+  Wort hinter dem Prozentzeichen; die Generates-Konfiguration trägt dort keinen
+  Prozentsatz. Erkannt wird jetzt genau ein Satz, auch mit diesem Zusatz „Prices“.
+  Mehrere Sätze in einem Feld bleiben unerkannt.
+- Zusätzlich als Rückfall: Fehlt der Satz trotzdem, ergibt er sich aus Brutto
+  und Netto der Buchung — aber nur, wenn er **eindeutig** zu einem
+  Umsatzsteuertopf (7 % oder 19 %) des OPERA-Rechnungskopfs passt (Toleranz
+  allein die Rundung auf den Cent). Kann die
+  Gegenprobe gegen den Kopf nicht laufen (etwa mit Anzahlung), wird eine
+  solche Rechnung angehalten statt versendet.
+- Ein an der Buchung erkannter Satz, auch 0 %, wird nie überschrieben.
+
 ## [1.10.0] – 2026-12-21
 
 ### Neu: Gast und Zimmer in der Rechnungsübersicht
