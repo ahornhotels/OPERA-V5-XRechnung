@@ -1,0 +1,232 @@
+OPERA XRechnung - Update ohne Internet
+Paket für Version {VERSION} (Stand {DATUM})
+=====================================================================
+
+Mit diesem Paket bringen Sie eine vorhandene Installation von
+OPERA XRechnung unter Windows auf Version {VERSION} - ohne Zugriff
+auf GitHub und ohne Internet am Server.
+
+Das Update wird ganz oder gar nicht eingespielt: Das Paket wird erst
+vollständig geprüft, dann werden die Programmdateien ersetzt. Lässt
+sich eine Datei nicht ersetzen, wird alles auf den alten Stand
+zurückgesetzt. Ein Mischstand aus altem und neuem Programm kann so
+nicht entstehen. Vorher wird das alte Programm gesichert.
+
+
+INHALT DES PAKETS
+---------------------------------------------------------------------
+
+  update.cmd        Startet das Update (als Administrator ausführen)
+  ANLEITUNG.txt     Diese Anleitung
+  releases\         Die drei Ausgaben von Version {VERSION}
+{RELEASES}
+  werkzeug\         Das Update-Programm (wird von update.cmd benutzt)
+
+Die ZIP-Dateien unter releases\ bitte NICHT auspacken. Das
+Update-Programm liest sie direkt.
+
+
+WAS SIE BRAUCHEN
+---------------------------------------------------------------------
+
+  - Zugang zum Server, auf dem OPERA XRechnung läuft (direkt oder per
+    Remotedesktop)
+  - Ein Windows-Konto mit Administratorrechten
+  - Den Installationsordner von OPERA XRechnung. Das ist der Ordner,
+    in dem die Datei VERSION und die Unterordner app, config und
+    .venv liegen, zum Beispiel C:\XRechnung
+  - Etwa 5 Minuten. Während des Updates steht der Dienst für etwa
+    eine Minute. Die Automatik holt danach nach, was in dieser Zeit
+    in OPERA aufgelaufen ist.
+
+Welche Ausgabe ist die richtige?
+
+  1 = Standard        für alle Häuser ohne Sonderausgabe
+  2 = TBH             nur für TBH (zusätzlich: Monatsbericht)
+  3 = NoNetworkCheck  nur, wo die Netzprüfung ausdrücklich
+                      abgeschaltet werden muss
+
+Das Programm erkennt an den installierten Dateien, welche Ausgabe
+läuft, und schlägt genau diese vor. Im Zweifel die vorgeschlagene
+nehmen. Wählen Sie eine andere, warnt es vorher.
+
+
+SCHRITT 1 - PAKET AUF DEN SERVER BRINGEN
+---------------------------------------------------------------------
+
+1. Kopieren Sie die Datei {PAKETNAME} auf den Server, zum Beispiel
+   nach C:\Temp.
+2. Rechtsklick auf die ZIP-Datei, "Eigenschaften". Steht unten
+   "Die Datei stammt von einem anderen Computer ...", setzen Sie den
+   Haken bei "Zulassen" und bestätigen Sie mit OK.
+3. Rechtsklick auf die ZIP-Datei, "Alle extrahieren ...".
+
+Legen Sie das Paket NICHT in den Installationsordner von
+OPERA XRechnung, sondern daneben oder in einen eigenen Ordner.
+
+
+SCHRITT 2 - SICHERUNG (EMPFOHLEN)
+---------------------------------------------------------------------
+
+Das Update sichert das alte Programm selbst nach
+data\sicherung-<Datum-Uhrzeit> und lässt Einstellungen und Daten
+unangetastet (siehe unten). Eine eigene Kopie der Ordner config und
+data an einem anderen Ort kostet trotzdem nur eine Minute.
+
+
+SCHRITT 3 - UPDATE STARTEN
+---------------------------------------------------------------------
+
+1. Öffnen Sie den ausgepackten Ordner.
+2. Rechtsklick auf update.cmd, "Als Administrator ausführen".
+   Die Rückfrage von Windows bestätigen Sie mit "Ja".
+3. Es öffnet sich ein schwarzes Fenster. Das Programm fragt nach dem
+   Installationsordner. Tippen Sie ihn ein, zum Beispiel
+   C:\XRechnung, und drücken Sie die Eingabetaste. Sie können den
+   Ordner auch aus dem Explorer in das Fenster ziehen.
+4. Das Programm zeigt die installierte Version und fragt nach der
+   Ausgabe (1, 2 oder 3). Mit der Eingabetaste übernehmen Sie den
+   Vorschlag.
+5. Das Programm prüft das Paket und die Python-Umgebung und zeigt,
+   was es vorhat. Bis hierher wurde nichts geändert. Mit j und
+   Eingabetaste beginnt das Update, mit n brechen Sie ab.
+6. Das Programm hält den Dienst an, sichert das alte Programm,
+   ersetzt die Programmdateien und startet den Dienst wieder. Am Ende
+   steht "Eingespielt: <alt> -> {VERSION}", "Dienst ... gestartet"
+   und "Fertig".
+
+Kurzform für Geübte (Eingabeaufforderung als Administrator):
+
+     update.cmd "C:\XRechnung" 1
+
+Der erste Wert ist der Installationsordner, der zweite die Ausgabe.
+Die Rückfrage "Jetzt einspielen?" kommt trotzdem.
+
+
+SCHRITT 4 - ERGEBNIS PRÜFEN
+---------------------------------------------------------------------
+
+1. Öffnen Sie am Server im Browser  http://127.0.0.1:8022/
+   (oder den Port, den Sie bei der Installation gewählt haben).
+2. Melden Sie sich an. Unten auf der Seite steht die neue Version
+   {VERSION}.
+3. Prüfen Sie auf der Startseite, dass keine Fehlermeldung zur
+   Datenbank oder zum Mailversand erscheint.
+4. Beobachten Sie die nächste Rechnung: Sie muss wie gewohnt als
+   XRechnung erzeugt und verschickt werden.
+
+Haben Sie die Ausgabe gewechselt, weist das Programm darauf hin:
+Stellen Sie dann unter Konfiguration -> Aktualisierung den Zweig auf
+die neue Ausgabe um. Sonst holt ein späteres Online-Update wieder die
+alte Ausgabe.
+
+
+WAS UNANGETASTET BLEIBT
+---------------------------------------------------------------------
+
+  config\         Einstellungen, Zugangsdaten, Schlüssel, Benutzer
+                  (nur die Vorlage app.example.json wird erneuert)
+  data\           Rechnungen, Verlauf, Protokoll
+  logs\           Protokolldateien
+  branding\       Erscheinungsbild des Hauses
+  validation\     Prüfwerkzeug (KoSIT)
+  .venv\          Python-Umgebung mit allen Paketen
+  install\nssm.exe
+
+Ersetzt werden nur Programmdateien: app, sql, tools, docs, install,
+beispiele sowie VERSION, CHANGELOG.md, die Handbücher und die
+requirements-Dateien.
+
+An der OPERA-Datenbank ändert das Update nichts.
+
+Es werden keine Python-Pakete nachinstalliert. Braucht die neue
+Version ein Paket, das in der Umgebung fehlt, bricht das Programm
+VOR jeder Änderung ab und nennt das Paket.
+
+
+MELDUNGEN UND WAS ZU TUN IST
+---------------------------------------------------------------------
+
+"HINWEIS: Dieses Fenster hat keine Administratorrechte."
+  Fenster schließen und update.cmd per Rechtsklick
+  "Als Administrator ausführen" starten.
+
+"In ... liegt keine Installation von OPERA XRechnung."
+  Der angegebene Ordner ist nicht der Installationsordner. Richtig
+  ist der Ordner, in dem VERSION, app, config und .venv liegen.
+
+"Die Datei ... fehlt. Bitte das Paket vollständig auspacken."
+  update.cmd wurde direkt aus der ZIP-Datei gestartet. Paket erst
+  auspacken (Schritt 1), dann starten.
+
+"Der neue Stand braucht Python-Pakete, die in der Umgebung fehlen"
+  Diese Version lässt sich ohne Internet nicht einspielen. Es wurde
+  nichts geändert. Bitte melden; dann gibt es ein Paket mit den
+  fehlenden Python-Paketen.
+
+"Der Dienst ... lässt sich nicht anhalten" oder "Der Zustand des
+ Dienstes ... lässt sich nicht feststellen"
+  Es fehlen Administratorrechte oder der Dienst hängt. Als
+  Administrator neu starten. Hängt der Dienst weiter, ihn in der
+  Dienste-Verwaltung (services.msc, Dienst "OperaXRechnung" bzw.
+  "OperaXRechnung-<Name>") von Hand beenden und update.cmd erneut
+  ausführen. Es wurde nichts geändert.
+
+"Das Paket ... ist älter als die installierte Version"
+  Auf dem Server läuft bereits eine neuere Version. Es ist nichts zu
+  tun.
+
+"Aktualisierung abgebrochen (...). Alles wurde zurückgerollt"
+  Eine Programmdatei war gesperrt (Virenscanner, Datensicherung,
+  geöffnete Datei). Die alte Version läuft weiter. Ursache beheben
+  und update.cmd erneut ausführen.
+
+"... .aktualisierung.alt liegt noch von einem abgebrochenen Austausch
+ da" oder "... Den Dienst NICHT neu starten"
+  Ein früheres Update wurde hart unterbrochen (Stromausfall). Bitte
+  nichts löschen und melden: Dort liegen alte Programmdateien.
+
+"Update-Paket beschädigt" oder "nicht lesbar"
+  Die ZIP-Datei wurde beim Kopieren beschädigt. Paket neu auf den
+  Server kopieren.
+
+"Es läuft ein Dienst, der sich keiner Installation sicher zuordnen
+ lässt"
+  Ein Dienst OperaXRechnung läuft, dessen Ordner das Programm nicht
+  findet. Gehört er zu dieser Installation, ihn in services.msc
+  anhalten und update.cmd erneut starten. Es wurde nichts geändert.
+
+"Der Dienst ... bleibt deshalb angehalten."
+  Ein Update wurde abgebrochen und konnte nicht vollständig
+  zurückgesetzt werden. Den Dienst NICHT starten und melden.
+
+"ACHTUNG: Der Dienst ... läuft nicht."
+  Das Update ist eingespielt, der Dienst ist aber nicht gestartet.
+  services.msc öffnen und den Dienst starten. Startet er nicht, die
+  neueste Datei unter logs ansehen.
+
+"Hinweis: Es lief kein Dienst."
+  Der Dienst stand schon vor dem Update oder die Anwendung läuft bei
+  Ihnen nicht als Dienst. Starten Sie sie so, wie Sie es sonst tun.
+
+
+ZURÜCK AUF DEN ALTEN STAND
+---------------------------------------------------------------------
+
+Das Update legt das alte Programm unter data\sicherung-<Datum-Uhrzeit>
+ab.
+
+1. services.msc öffnen, den Dienst OperaXRechnung beenden.
+2. Die Ordner und Dateien aus der Sicherung (app, sql, tools, docs,
+   install, beispiele, VERSION ...) in den Installationsordner
+   kopieren und dabei überschreiben. config, data und logs bleiben
+   wie sie sind.
+3. Dienst wieder starten.
+
+
+MEHRERE SERVER
+---------------------------------------------------------------------
+
+Das Paket kann beliebig oft verwendet werden. Kopieren Sie es auf
+jeden Server und wiederholen Sie die Schritte 1 bis 4. Ein zweiter
+Lauf auf demselben Server schadet nicht.

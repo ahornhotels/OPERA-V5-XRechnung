@@ -29,6 +29,24 @@ unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 - Neu im Protokoll: `xml_erzeugt` bei jedem Ablegen einer XRechnung —
   daraus zählt der Bericht „erstellt“.
 
+## [1.9.0] – 2026-12-21
+
+### Neu: Update ohne Internet (Windows)
+
+- Für Server ohne Zugang zu GitHub gibt es ein Paket
+  `OPERA-XRechnung-Offline-Update-<Version>.zip` mit allen drei Ausgaben,
+  `update.cmd` und `ANLEITUNG.txt`. `update.cmd` als Administrator starten,
+  Installationsordner angeben, Ausgabe bestätigen, einspielen. Siehe
+  HANDBUCH, Abschnitt „Aktualisierung“.
+- Derselbe Austausch wie beim Online-Update, ganz oder gar nicht, mit
+  Sicherung unter `data/sicherung-<Datum>`. Er steht jetzt in
+  `app/austausch.py`, damit das Offline-Update die Logik des neuen Standes
+  aus dem Paket nimmt. Am Online-Update ändert das nichts.
+- Geprüft wird vor jeder Änderung: das Paket vollständig, keine Pfade aus dem
+  Ordner heraus, keine ältere Version, keine fehlenden oder zu alten
+  Python-Pakete. Den Dienst hält das Programm selbst an und startet ihn wieder.
+- Bauen: `python3 tools/offline_paket.py <Klon des Repositorys> <Zielordner>`.
+
 ## [1.8.0] – 2026-12-18
 
 ### Neu: OPERA-Codes für Paid Out und City Tax je Haus einstellbar
