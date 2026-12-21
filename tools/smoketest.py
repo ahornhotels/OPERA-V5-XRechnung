@@ -861,6 +861,128 @@ for _datei in ("invoice_header.sql", "invoice_lines.sql"):
 # 1.5.4: Das Feld der Firmenkartei geht ungeprueft als BT-10 hinaus, ob
 # Leitweg-ID oder gewoehnliche Referenz — geprueft am echten Weg in rechnung().
 _echt_abf2, _echt_udf2 = opera.db.abfrage, opera.udf_feld
+# --- 1.10.1: Steuersatz der Position aus dem Betrag (Beleg 126474) ---------
+# Ein Haus, in dem an KEINER Buchung ein Satz erkennbar war: Logis 1,00 brutto,
+# 0,93 netto, im Kopf 7 %. Vorher 0 % an der Position, die Gegenprobe hielt
+# jede Rechnung an.
+_z1 = [{"lineextensionamountnet": 0.93, "lineextensionamount": 1.00,
+        "classifiedtaxcategorypercent": None, "classifiedtaxcategoryid": "Z"}]
+_k7 = [{"taxcategorypercent": 7, "taxableamount": 0.93, "taxamount": 0.07}]
+pruefe(opera.saetze_aus_betrag(_z1, _k7) == 1 and _z1[0]["classifiedtaxcategorypercent"] == 7
+       and _z1[0]["classifiedtaxcategoryid"] == "S",
+       "fehlt der Satz an der Buchung, kommt er aus dem Betrag, wenn er zum Kopf passt")
+_k2 = [{"taxcategorypercent": 7, "taxableamount": 1, "taxamount": 0.07},
+       {"taxcategorypercent": 19, "taxableamount": 1, "taxamount": 0.19}]
+_z2 = [{"lineextensionamountnet": 0.09, "lineextensionamount": 0.10,
+        "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z2, _k2) == 1 and _z2[0]["classifiedtaxcategorypercent"] == 7,
+       "auch 0,10/0,09 ist eindeutig 7 % (19 % gaebe 0,08)")
+_z2b = [{"lineextensionamountnet": 100.0, "lineextensionamount": 105.0,
+         "classifiedtaxcategorypercent": None}]
+_k2b = [{"taxcategorypercent": 7, "taxableamount": 10, "taxamount": 0.70},
+        {"taxcategorypercent": 5, "taxableamount": 100, "taxamount": 5.0}]
+pruefe(opera.saetze_aus_betrag(_z2b, _k2b) == 0 and _z2b[0]["classifiedtaxcategorypercent"] is None,
+       "ein prozentualer Kopftopf, der keine Umsatzsteuer ist (5 % Abgabe), ist kein Kandidat")
+_z2c = [{"lineextensionamountnet": 0.10, "lineextensionamount": 0.10,
+         "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z2c, _k2) == 0,
+       "netto gleich brutto bekommt nie einen Satz ueber 0 (steuerfreier Kleinstposten)")
+_z2d = [{"lineextensionamountnet": 934.20, "lineextensionamount": 1000.00,
+         "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z2d, _k2) == 0,
+       "eine Position mit Mischsatz (19-%-Anteil) wird nicht als 7 % eingeordnet")
+_z2e = [{"lineextensionamountnet": 0.30, "lineextensionamount": 0.30,
+         "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z2e, [{"taxcategorypercent": 2.5, "taxableamount": 0,
+                                        "taxamount": 3.0}]) == 0,
+       "ein Kopftopf mit festem Betrag (Rate kein Prozentsatz) ist kein Kandidat")
+# Umbuchen statt neu bilden: ungerundet, 0-%-Positionen bleiben eine Gruppe
+_zu = [{"lineextensionamountnet": 10.004, "lineextensionamount": 10.704,
+        "classifiedtaxcategorypercent": None, "classifiedtaxcategoryid": "Z"} for _ in range(3)]
+_zu.append({"lineextensionamountnet": 5.0, "lineextensionamount": 5.0,
+            "classifiedtaxcategorypercent": 0, "classifiedtaxcategoryid": "Z"})
+opera.saetze_aus_betrag(_zu, [{"taxcategorypercent": 7, "taxableamount": 30.01, "taxamount": 2.10}])
+_su = opera.steuer_umbuchen([{"taxcategorypercent": 0, "taxcategoryid": "Z", "taxschemeid": "VAT",
+                              "taxableamount": 35.012, "taxamount": 2.1, "positionen": 4}], _zu)
+_su = {(opera._zahl(e["taxcategorypercent"]), e["taxcategoryid"]):
+       (round(opera._zahl(e["taxableamount"]), 4), round(opera._zahl(e["taxamount"]), 4), e["positionen"])
+       for e in _su}
+pruefe(_su == {(0.0, "Z"): (5.0, 0.0, 1), (7.0, "S"): (30.012, 2.1, 3)},
+       f"Umbuchung ungerundet, die echte 0-%-Position bleibt in einer Gruppe ({_su})")
+_z3 = [{"lineextensionamountnet": 100.0, "lineextensionamount": 119.0,
+        "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z3, _k7) == 0, "passt kein Satz des Kopfs, bleibt die Position offen")
+_z4 = [{"lineextensionamountnet": 100.0, "lineextensionamount": 100.0,
+        "classifiedtaxcategorypercent": 0, "classifiedtaxcategoryid": "Z"}]
+pruefe(opera.saetze_aus_betrag(_z4, _k7) == 0 and _z4[0]["classifiedtaxcategorypercent"] == 0,
+       "ein erkannter Satz (auch 0 %) wird nie ueberschrieben")
+_z5 = [{"lineextensionamountnet": 840.34, "lineextensionamount": 1000.0,
+        "classifiedtaxcategorypercent": None}]
+pruefe(opera.saetze_aus_betrag(_z5, _k2) == 1 and _z5[0]["classifiedtaxcategorypercent"] == 19.0,
+       "bei grossen Betraegen trennt der Betrag die Saetze sicher")
+
+_echt_abf_126 = opera.db.abfrage
+def _abfrage_126474(sql, parameter=None):
+    if "AS buyerreference" in sql:
+        return [{"id": 126474, "issuedate": "2026-12-21", "invoicetypecode": "380",
+                 "documentcurrencycode": "EUR", "buyerreference": "Test 1234",
+                 "customer_name_id": 4711, "customername": "Beispiel GmbH",
+                 "invoicenet": 0.93, "invoicegross": 1.0, "invoicetaxtotal": 0.07,
+                 "prepaidamount": 0, "payableamount": 1.0, "beleg_status": "OK",
+                 "startdate": "2026-12-20", "enddate": "2026-12-22"}]
+    if "AS classifiedtaxcategorypercent" in sql:
+        return [{"trx_no": 1, "invoicedquantity": 1, "lineextensionamountnet": 0.93,
+                 "lineextensionamount": 1.0, "priceamount": 0.93, "itemname": "Logis",
+                 "itemcode": "1000", "classifiedtaxcategorypercent": None,
+                 "classifiedtaxcategoryid": "Z", "taxschemeid": "VAT", "bruttopreis": 1.0,
+                 "leistungsdatum": "2026-12-21"}]
+    if "AS positionen" in sql:
+        return [{"taxcategorypercent": 0, "taxcategoryid": "Z", "taxschemeid": "VAT",
+                 "taxableamount": 0.93, "taxamount": 0.07, "positionen": 1}]
+    if "UNPIVOT" in sql:
+        return [{"bucket": 1, "taxableamount": 0.93, "taxamount": 0.07, "taxcategorypercent": 7,
+                 "taxcategoryid": "S", "satz_fehlt": "N", "taxschemeid": "VAT"}]
+    if "AS spay_cl" in sql:
+        return [{"invoicenet": 0.93, "invoicegross": 1.0, "invoicetaxtotal": 0.07,
+                 "prepaidamount": 0, "payableamount": 1.0}]
+    return []
+opera.db.abfrage = _abfrage_126474
+try:
+    _r126 = opera.rechnung(cfg, 126474)
+    _s126 = [(b.get("taxcategorypercent"), b.get("taxcategoryid")) for b in _r126.get("tax_breakdown") or []]
+    pruefe(_s126 == [(7.0, "S")], f"Beleg 126474: Steueraufteilung 7 % aus den Positionen ({_s126})")
+    _f126 = [f for f in xml_build.pruefsummen(_r126)
+             if "Steuer" in f or "weicht" in f or "BR-CO-16" in f]
+    pruefe(not _f126, f"Beleg 126474: keine Abweichung zum Kopf mehr ({_f126})")
+    # Kann die Gegenprobe nicht laufen (Anzahlung), wird nicht versendet.
+    _r126b = dict(_r126, deposits=[{"billingreferenceid": 1}])
+    pruefe(any("aus dem Betrag ermittelt" in f for f in xml_build.pruefsummen(_r126b)),
+           "ohne Gegenprobe gegen den Kopf haelt ein Satz aus dem Betrag die Rechnung an")
+    _r126c = dict(_r126, deposits=[{"billingreferenceid": 1}],
+                  lines=[dict(z, satz_aus_betrag=False) for z in _r126["lines"]])
+    pruefe(not any("aus dem Betrag ermittelt" in f for f in xml_build.pruefsummen(_r126c)),
+           "ohne abgeleiteten Satz kein solcher Befund")
+    # Mit Anzahlung UND Abzuegen laeuft die Gegenprobe je Satz -> kein Anhalten
+    _r126d = dict(_r126, deposits=[{"billingreferenceid": 1}],
+                  anzahlung_abzuege=[{"netto": -0.5, "steuer": -0.04}],
+                  tax_kopf=list(_r126["tax_kopf"]) + [{"taxableamount": 0.5, "taxamount": 0.04,
+                                                       "taxcategorypercent": None, "satz_fehlt": "J"}])
+    pruefe(not any("aus dem Betrag ermittelt" in f for f in xml_build.pruefsummen(_r126d)),
+           "mit Anzahlung bestaetigt die Gegenprobe je Satz den abgeleiteten Satz")
+    _z0 = [{"lineextensionamountnet": 0.018692, "lineextensionamount": 0.02,
+            "classifiedtaxcategorypercent": None},
+           {"lineextensionamountnet": 2.5, "lineextensionamount": 2.5,
+            "classifiedtaxcategorypercent": None}]
+    pruefe(opera.saetze_aus_betrag(_z0, [{"taxcategorypercent": 7, "taxableamount": 10, "taxamount": 0.7},
+                                         {"taxcategorypercent": 0, "taxableamount": 5, "taxamount": 0}]) == 0
+           and not any(z.get("satz_aus_betrag") for z in _z0),
+           "0 % wird nie aus dem Betrag abgeleitet, Kleinstbetraege bleiben offen")
+except Exception as _e126:
+    pruefe(False, f"Beleg 126474 nachgestellt: {_e126!r}")
+finally:
+    opera.db.abfrage = _echt_abf_126
+
+
 def _rechnung_mit_udf(wert, reservierung=None):
     # reservierung: "Bestellnr." (FOLIO_TEXT1). Seit 1.7.1 geht sie der Kartei vor;
     # die Abfrage liefert sie dann schon als buyerreference.
