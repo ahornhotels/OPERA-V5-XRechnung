@@ -325,6 +325,11 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
     umstellungstag = umstellung[:10]
     vor_umstellung_aufraeumen(umstellung)
     vor_umstellung_texte_angleichen(cfg, gelesen, bekannt)
+    # Gast und Zimmer sind reine Anzeige. Aufgefrischt wird fuer JEDEN
+    # gelesenen Beleg, der schon in der Arbeitsliste steht — vor den Filtern
+    # unten, auch bei versendeten. Was nicht im Fenster liegt, holt
+    # anzeige_nachholen() am Ende nach, ohne etwas anzulegen.
+    store.anzeige_nachtragen(gelesen)
     for r in gelesen:
         bezug = r.get("firmenbezug") or "-"
 
@@ -386,6 +391,8 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
             "empfaenger_typ": r.get("empfaenger_typ"),
             "empfaenger_land": r.get("empfaenger_land"),
             "city_ledger": float(r.get("city_ledger") or 0),
+            "gastname": str(r.get("gastname") or "").strip(),
+            "zimmer": str(r.get("zimmer") or "").strip(),
             "name_id": int(r["name_id"]) if r.get("name_id") else None,
         }
         satz["firmenbezug"] = bezug
@@ -505,6 +512,7 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
             _auffrischen(satz, a, s, zahlen, cfg)
     zahlen["neu"] = neu
     store.protokoll("einlesen", bericht(zahlen))
+    anzeige_nachholen(cfg)
     # Die Obergrenze gehoert HIER gemeldet, nicht nur auf der Seite des
     # Knopfes: Die Automatik liest ebenso ein, und dort sah es niemand.
     grenze = int(s.get("hoechstens", 10000))
@@ -514,6 +522,36 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
                         "Rechnungen fehlen. Zeitraum verkleinern oder Obergrenze erhöhen.",
                         erfolg=False)
     return zahlen
+
+
+ANZEIGE_JE_LAUF = 200
+
+
+def anzeige_nachholen(cfg: dict, hoechstens: int = ANZEIGE_JE_LAUF) -> int:
+    """Gast und Zimmer fuer Belege der Arbeitsliste nachholen, die noch nie
+    welche bekommen haben: vor 1.10.0 eingelesen und nicht mehr im
+    Einlesefenster, oder von Hand aufgenommen ohne Firmenbezug.
+
+    Bewusst NICHT ueber ein Einlesen mit groesserem Zeitraum: Das legte jede
+    aeltere Firmenrechnung neu an, und die Automatik verschickte sie. Hier wird
+    nur gelesen — je Nummer ueber die indizierte Suche (RESORT, BILL_NO) — und
+    nur in bekannte Belege geschrieben. Schrittweise, damit ein grosser
+    Altbestand keinen Lauf aufhaelt. Faellt OPERA aus, endet der Schritt;
+    der naechste Lauf macht weiter."""
+    erledigt = 0
+    for bill_no in store.ohne_gast_gelesen(hoechstens):
+        try:
+            treffer = [r for r in opera.suchen(cfg, str(bill_no))
+                       if int(r.get("bill_no") or 0) == bill_no]
+        except Exception:
+            log.warning("Gast und Zimmer nicht lesbar (%s) — nächster Lauf", bill_no, exc_info=True)
+            break
+        if treffer:
+            store.anzeige_nachtragen(treffer[:1])
+        else:
+            store.gast_gelesen_vermerken(bill_no)
+        erledigt += 1
+    return erledigt
 
 
 def _auffrischen(satz: dict, a: dict, s: dict, zahlen: dict, cfg: dict | None = None) -> None:
@@ -630,10 +668,13 @@ def aufnehmen(cfg: dict, bill_no: int) -> str:
         "empfaenger_typ": r.get("empfaenger_typ"),
         "empfaenger_land": r.get("empfaenger_land"),
         "city_ledger": float(r.get("city_ledger") or 0),
+        "gastname": str(r.get("gastname") or "").strip(),
+        "zimmer": str(r.get("zimmer") or "").strip(),
         "name_id": int(r["name_id"]) if r.get("name_id") else None,
         "firmenbezug": r.get("firmenbezug") or "-",
     }
     if not store.rechnung_anlegen(satz, int(a.get("wartezeit_minuten", 120))):
+        store.anzeige_nachtragen([r])
         return f"Rechnung {bill_no} steht bereits in der Arbeitsliste."
 
     gruende: list[str] = []

@@ -42,6 +42,25 @@ SELECT f.bill_no,
        n.name_type                                   AS empfaenger_typ,
        adr.country                                   AS empfaenger_land,
        NVL(ar.account_name, NVL(f.payee_name, f.company_name)) AS kunde,
+       -- Gast und Zimmer fuer die Uebersicht (Anzeige und Suche). Derselbe
+       -- Ausdruck wie in invoice_header.sql: der Gast der RESERVIERUNG, nicht
+       -- der Zahler, ohne Rueckfall auf das Firmenfeld. Bei Gruppen hoechstens
+       -- der Gast der Hauptreservierung, nicht jeder Teilnehmer. Als Unterabfrage ueber die
+       -- Primaerschluessel RESV_NAME_ID und NAME_ID: je Zeile des Fensters zwei
+       -- Indexzugriffe (nicht erst je Ergebniszeile — sie steht vor dem Filter).
+       (SELECT TRIM(TRIM(NVL(g.xlast_name, g."LAST")) || CASE WHEN NVL(g.xfirst_name, g."FIRST") IS NOT NULL
+                                           THEN ', ' || NVL(g.xfirst_name, g."FIRST") END)
+          FROM @SCHEMA@.reservation_name resv
+          JOIN @SCHEMA@.name g
+            ON g.name_id = resv.name_id
+         WHERE resv.resv_name_id = f.resv_name_id
+           AND resv.resort       = f.resort)           AS gastname,
+       -- Pseudozimmer (PM-Konto) sind kein Zimmer, in dem jemand wohnte.
+       CASE WHEN EXISTS (SELECT 1 FROM @SCHEMA@.room rm
+                          WHERE rm.resort    = f.resort
+                            AND rm.room      = f.room
+                            AND rm.pseudo_yn = 'Y')
+            THEN NULL ELSE f.room END                AS zimmer,
        CASE
          WHEN f.account_code IS NOT NULL
               OR n.name_type IN ('COMPANY', 'TRAVEL_AGENT', 'G', 'S') /*FIRMENPROFILE*/
