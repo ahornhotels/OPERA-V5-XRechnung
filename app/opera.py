@@ -1052,7 +1052,9 @@ def positionen_buendeln(zeilen: list[dict], art: str) -> list[dict]:
                 str(z.get("gast_zimmer") or "") if art == "C" else None,
                 str(z.get("itemcode") or ""),
                 str(z.get("classifiedtaxcategoryid") or ""),
-                str(z.get("classifiedtaxcategorypercent")),
+                # Normalisiert: 7, 7.0 und Decimal('7.00') sind derselbe Satz.
+                (None if z.get("classifiedtaxcategorypercent") is None
+                 else _dezimal(z.get("classifiedtaxcategorypercent")).normalize()),
                 _dezimal(preis),
             )
         gruppen.setdefault(schluessel, []).append(z)
@@ -1096,6 +1098,9 @@ def positionen_buendeln(zeilen: list[dict], art: str) -> list[dict]:
                         priceamount=None,
                         bemerkung=" · ".join(bemerkungen),
                         buchungen=len(teil),
+                        # Ein Satz aus dem Betrag in der Gruppe bleibt sichtbar
+                        # (xml_build.pruefsummen haelt ohne Gegenprobe an).
+                        satz_aus_betrag=any(z.get("satz_aus_betrag") for z in teil),
                         leistung_von=tage[0] if tage else None,
                         leistung_bis=tage[-1] if tage else None)]
         for z in neu:
@@ -1561,6 +1566,107 @@ def verrechnungszeile(abzug: dict) -> dict:
             "classifiedtaxcategorypercent": abzug.get("taxcategorypercent") or 0}
 
 
+# Umsatzsteuersaetze, die saetze_aus_betrag annehmen darf. Ein Kopftopf mit
+# anderem Satz kann eine prozentuale Abgabe sein (City Tax, Kulturfoerderabgabe),
+# keine Umsatzsteuer — die Gegenprobe "bestaetigte" ihn mit demselben Topf.
+UST_SAETZE_AUS_BETRAG = (7.0, 19.0)
+
+
+def saetze_aus_betrag(zeilen: list[dict], steuer_kopf: list[dict]) -> int:
+    """Positionen OHNE erkannten Steuersatz: Satz aus Brutto/Netto der Buchung,
+    aber nur, wenn er eindeutig zu einem Satz passt, den OPERA im
+    Rechnungskopf (FOLIO$_TAX, TAXn_RATE) fuehrt. Gibt zurueck, wie viele
+    Positionen so einen Satz bekamen; sie tragen satz_aus_betrag.
+
+    Anlass (21.12.2026): In einem Haus kam bei JEDER Buchung kein Satz an —
+    weder aus TAX_ELEMENTS noch aus der Generates-Konfiguration. Die Abfrage
+    setzte dann 0 %, die Gegenprobe gegen den Kopf hielt jede Rechnung an
+    ("Steuersatz 0.00 %: Die Positionen ergeben 0.93, der Rechnungskopf in
+    OPERA fuehrt 0.00"), und keine einzige ging hinaus.
+
+    Geraten wird nichts:
+    - Die Toleranz ist allein die Rundung des Nettos auf den Cent, hoechstens
+      ein halber Cent mal (1 + Satz). Sie waechst NICHT mit dem Betrag — sonst
+      ginge eine Position mit Mischsatz (Arrangement mit 19-%-Anteil) als 7 %
+      durch.
+    - Nur Saetze UEBER 0. Eine Position ohne Satz mit Netto gleich Brutto
+      bleibt, wie die Abfrage sie fuehrt (0 %); 0 % "aus dem Betrag" waere
+      nichts Neues, wuerde aber bei Kleinstbetraegen mit echter Steuer unter
+      einem halben Cent einen falschen Satz als bestaetigt ausweisen.
+    - Nur die Umsatzsteuersaetze UST_SAETZE_AUS_BETRAG (7 und 19).
+    - Kandidat ist nur ein Kopftopf, der selbst prozentual aufgeht (Steuer =
+      Netto x Satz). Ein Topf mit festem Betrag, dessen RATE kein Prozentsatz
+      ist, faellt so heraus.
+    - Passen zwei Saetze oder keiner, bleibt die Position, wie sie war.
+    Sicher wird es erst durch die Gegenprobe gegen den Kopf; kann die nicht
+    laufen, haelt xml_build.pruefsummen eine solche Rechnung an."""
+    saetze: dict[float, object] = {}
+    for kb in steuer_kopf or []:
+        roh = kb.get("taxcategorypercent")
+        if roh is None:
+            continue
+        s, netto, steuer = _zahl(roh), _zahl(kb.get("taxableamount")), _zahl(kb.get("taxamount"))
+        if abs(netto) <= 0.004 and abs(steuer) <= 0.004:
+            continue
+        if s not in UST_SAETZE_AUS_BETRAG or abs(netto * s / 100 - steuer) > 0.02 + 0.001 * abs(netto):
+            continue
+        saetze.setdefault(s, roh)
+    if not saetze:
+        return 0
+    gesetzt = 0
+    for z in zeilen:
+        if z.get("classifiedtaxcategorypercent") is not None:
+            continue
+        netto = _zahl(z.get("lineextensionamountnet"))
+        brutto = _zahl(z.get("lineextensionamount"))
+        passend = [s for s in saetze
+                   if abs(netto * (1 + s / 100) - brutto) <= 0.005 * (1 + s / 100) + 0.0005
+                   and abs(brutto - netto) > 0.005]
+        if len(passend) != 1:
+            continue
+        s = passend[0]
+        # Derselbe Wert wie aus der Datenbank (Typ und Schreibweise), damit
+        # Buendelung und Gruppen nicht an "7" gegen "7.0" auseinanderfallen.
+        z["classifiedtaxcategorypercent"] = saetze[s]
+        z["classifiedtaxcategoryid"] = "S"
+        z["satz_aus_betrag"] = True
+        gesetzt += 1
+    return gesetzt
+
+
+def steuer_umbuchen(steuer: list[dict], zeilen: list[dict]) -> list[dict]:
+    """Die Aufteilung aus invoice_tax.sql um die Positionen mit Satz aus dem
+    Betrag umbuchen: deren Betraege UNGERUNDET aus dem 0-%-Topf heraus (dort
+    hat die Abfrage sie ueber NVL(pct, 0) einsortiert) und in den Topf ihres
+    Satzes hinein. Nicht neu aus den Positionen bilden: Das rundete je Position
+    und verlöre die Rundungsreste gegen OPERA, und es trennte 0-%-Positionen
+    mit und ohne Satz in zwei Gruppen."""
+    neu = [dict(e) for e in steuer or []]
+
+    def topf(satz, kat):
+        for e in neu:
+            if str(e.get("taxcategoryid") or "") == kat and _zahl(e.get("taxcategorypercent")) == _zahl(satz):
+                return e
+        e = {"taxcategorypercent": satz, "taxcategoryid": kat, "taxschemeid": "VAT",
+             "taxableamount": 0.0, "taxamount": 0.0, "positionen": 0}
+        neu.append(e)
+        return e
+
+    for z in zeilen:
+        if not z.get("satz_aus_betrag"):
+            continue
+        netto, brutto = _zahl(z.get("lineextensionamountnet")), _zahl(z.get("lineextensionamount"))
+        alt, ziel = topf(0, "Z"), topf(z["classifiedtaxcategorypercent"], z["classifiedtaxcategoryid"])
+        if alt is ziel:
+            continue
+        for e, vz in ((alt, -1), (ziel, 1)):
+            e["taxableamount"] = _zahl(e.get("taxableamount")) + vz * netto
+            e["taxamount"] = _zahl(e.get("taxamount")) + vz * (brutto - netto)
+            e["positionen"] = int(_zahl(e.get("positionen"))) + vz
+    return [e for e in neu if int(_zahl(e.get("positionen"))) > 0
+            or abs(_zahl(e.get("taxableamount"))) > 0.004 or abs(_zahl(e.get("taxamount"))) > 0.004]
+
+
 def steuer_aus_zeilen(zeilen: list[dict]) -> list[dict]:
     """Steueraufteilung je Kategorie und Satz aus Positionen mit Brutto."""
     je: dict[tuple, dict] = {}
@@ -1967,6 +2073,13 @@ def rechnung(cfg: dict, bill_no: int) -> dict:
     # Die Buckets des Rechnungskopfs — die UNABHAENGIGE Gegenprobe zur
     # Steueraufteilung aus den Positionen (xml_build.pruefsummen).
     steuer_kopf = db.abfrage(_sql("invoice_tax_kopf.sql", cfg), je_beleg)
+    # Kein Satz an der Buchung erkennbar: aus dem Betrag, abgeglichen mit den
+    # Saetzen des Kopfs (saetze_aus_betrag). Die Aufteilung der Abfrage kennt
+    # nur den alten Satz — sie wird umgebucht (steuer_umbuchen).
+    if saetze_aus_betrag(zeilen, steuer_kopf):
+        log.info("Beleg %s: Steuersatz an %s Position(en) aus dem Betrag, abgeglichen mit dem Kopf",
+                 bill_no, sum(1 for z in zeilen if z.get("satz_aus_betrag")))
+        steuer = steuer_umbuchen(steuer, zeilen)
     summen_rows = db.abfrage(_sql("invoice_totals.sql", cfg), je_beleg)
     summen = summen_rows[0] if summen_rows else {}
     # :resort ist fuer den Index noetig, nicht nur fuer die Abgrenzung —

@@ -24,8 +24,13 @@ SELECT NVL(z.pct, 0)                                      AS taxcategorypercent,
   FROM (SELECT ft.net_amount,
                ft.gross_amount,
                COALESCE(
-                 CASE WHEN REGEXP_LIKE(NVL(ft.tax_elements, 'x'), '^ *[0-9]+([.,][0-9]+)? *% *$')
-                      THEN TO_NUMBER(TRIM(REPLACE(REPLACE(ft.tax_elements, '%', ''), ',', '.')),
+                 -- Auch mit einem Wort dahinter: Ein Haus fuehrt ' 7%Prices'
+                 -- (21.12.2026, Beleg 126474) — vorher kam dort an KEINER Buchung
+                 -- ein Satz an. Nur dieses belegte Wort: Ein anderes (' 5%CityTax')
+                 -- koennte ein Generate sein, das keine Umsatzsteuer ist. Weiter
+                 -- genau EIN Satz; ' 7% 19%' bleibt unerkannt.
+                 CASE WHEN REGEXP_LIKE(NVL(ft.tax_elements, 'x'), '^ *[0-9]+([.,][0-9]+)? *% *(Prices)? *$')
+                      THEN TO_NUMBER(REPLACE(REGEXP_SUBSTR(ft.tax_elements, '[0-9]+([.,][0-9]+)?'), ',', '.'),
                                      '9999D9999', 'NLS_NUMERIC_CHARACTERS=''.,''')
                  END,
                  (SELECT MAX(rel.percentage)
