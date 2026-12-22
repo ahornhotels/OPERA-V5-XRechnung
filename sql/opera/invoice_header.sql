@@ -123,6 +123,8 @@ SELECT f.bill_no                                              AS id,
           FROM @SCHEMA@.name g
          WHERE g.name_id = resv.name_id)                      AS gastname,
        f.room                                                 AS zimmer,
+       -- Arbeitsplatz, an dem der Beleg erzeugt wurde (nur Anzeige, 1.11.0).
+       f.terminal                                             AS terminal,
        -- Der AUFENTHALT, nicht der Abrechnungszeitraum des Folios.
        -- f.bill_start_date ist der Beginn der Abrechnung: Bei einer Anzahlung
        -- beginnt sie mit deren Buchung. Ueber 30 Tage wich sie bei 928 von

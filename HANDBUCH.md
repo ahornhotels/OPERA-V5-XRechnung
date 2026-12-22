@@ -242,8 +242,16 @@ wird genau verglichen: „12“ findet Zimmer 12, nicht 112 oder 1207.
 Die Spalten **Gast** und **Zimmer** zeigen den Gast der Reservierung (nicht
 den Zahler) und sein Zimmer. Bei Gruppen steht dort höchstens der Gast der
 Hauptreservierung, nicht jeder Teilnehmer; bei einem Pseudozimmer (PM-Konto)
-bleibt das Zimmer leer. Für Rechnungen, die vor Version 1.10.0 eingelesen
-wurden, werden beide Felder von selbst nachgetragen: bei jedem Einlesen bis zu
+bleibt das Zimmer leer. Die Spalte **Erstellt von** nennt den OPERA-Benutzer, der die Rechnung
+**erzeugt** hat, mit vollem Namen (aus seinem Namensprofil in OPERA, sonst
+sein Login); die Detailseite nennt dazu den Arbeitsplatz. Wer eine Rechnung
+gedruckt oder nachgedruckt hat, hält OPERA nicht fest. Den Namen liest die
+Anwendung aus `APPLICATION$_USER`; fehlt dem Datenbankbenutzer dafür das
+Leserecht, steht dort nur „Benutzer“ mit der Nummer — alles andere läuft
+weiter. Auch nach dem Ersteller lässt sich suchen.
+
+Für Rechnungen, die vor Version 1.10.0 (Gast, Zimmer) bzw. 1.11.0 (Ersteller)
+eingelesen wurden, werden die Felder von selbst nachgetragen: bei jedem Einlesen bis zu
 200 Rechnungen, neueste zuerst. Dafür muss nichts getan werden — insbesondere
 nicht mit größerem Zeitraum einlesen, das holte alte Rechnungen neu in die
 Liste.

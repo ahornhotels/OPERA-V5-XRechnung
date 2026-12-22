@@ -484,7 +484,8 @@ def _resort() -> str:
 
 # Bindvariablen, die eine Zahl erwarten. Beim Abfragentest ist der Wert
 # gleichgueltig — WHERE ROWNUM < 1 liefert keine Zeile —, er muss nur passen.
-_ZAHLEN_BINDS = {"bill_no", "folio_no", "name_id", "days", "tage", "hoechstens", "invoice_no"}
+_ZAHLEN_BINDS = {"bill_no", "folio_no", "name_id", "days", "tage", "hoechstens", "invoice_no",
+                 "benutzer_id"}
 
 
 def _bindnamen(sql: str) -> list[str]:
@@ -552,6 +553,12 @@ def abfragen_pruefen(cfg: dict) -> list[str]:
             db.abfrage(f"SELECT * FROM (\n{sql}\n) WHERE ROWNUM < 1", binds)
         except Exception as e:
             meldung = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            if name == "benutzer_name.sql" and ("ORA-00942" in meldung or "ORA-01031" in meldung):
+                # Optional: Ohne das Recht an APPLICATION$_USER bleibt nur
+                # "Erstellt von" ohne Namen; alles andere laeuft. Jeder andere
+                # Fehler (etwa ORA-00904, fehlende Spalte) ist ein Befund.
+                log.warning("Optional, nicht lesbar: %s: %s", name, meldung)
+                continue
             if name == "zahlungscodes_parameter.sql":
                 # Optional: Ohne die Tabelle gilt die Nummernliste. Kein
                 # Befund, der wie ein Hindernis aussieht.
@@ -714,6 +721,28 @@ def profil_udf_streng(name_id, spalte: str) -> str:
     zeilen = db.abfrage(_sql("profil_udf.sql").replace("@SPALTE@", spalte),
                         {"name_id": int(name_id)})
     return (zeilen[0].get("wert") or "").strip() if zeilen else ""
+
+
+def benutzernamen(cfg: dict, ids) -> dict[int, str]:
+    """Voller Name (Rueckfall Login) je OPERA-Benutzer-ID. Eine Abfrage je ID
+    ueber den Schluessel APP_USER_ID — im Haus sind es gut zwanzig Ersteller.
+    Ist APPLICATION$_USER nicht lesbar, kommt ein leeres Ergebnis zurueck, kein
+    Fehler: Am Namen haengt nur die Anzeige, nicht das Einlesen."""
+    namen: dict[int, str] = {}
+    sql = _sql("benutzer_name.sql", cfg)
+    for i in sorted({int(x) for x in ids if x not in (None, "")}):
+        try:
+            zeilen = db.abfrage(sql, {"benutzer_id": i})
+        except Exception as e:
+            log.warning("Benutzernamen nicht lesbar (APPLICATION$_USER): %s",
+                        str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__)
+            break
+        if zeilen:
+            z = zeilen[0]
+            name = " ".join(str(z.get("voller_name") or "").split()) or str(z.get("login") or "").strip()
+            if name:
+                namen[i] = name
+    return namen
 
 
 def gast_mails(bill_no: int) -> list[dict]:

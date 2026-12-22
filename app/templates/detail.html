@@ -156,6 +156,12 @@
     <h2>Beleg</h2>
     <dl>
       <dt>Datum</dt><dd>{{ satz.issuedate or '—' }}</dd>
+      {% if satz.gastname or satz.zimmer %}<dt>Gast / Zimmer</dt><dd>{{ satz.gastname or '—' }}{% if satz.zimmer %} · Zimmer {{ satz.zimmer }}{% endif %}</dd>{% endif %}
+      {% set _arbeitsplatz = ((daten or {}).get('header') or {}).get('terminal') %}
+      {% if satz.erstellt_von or satz.ersteller_id or _arbeitsplatz %}
+      <dt>Erstellt von</dt><dd>{{ satz.erstellt_von or ('Benutzer ' ~ satz.ersteller_id if satz.ersteller_id else '—') }}{% if _arbeitsplatz %} <span class="klein">· Arbeitsplatz {{ _arbeitsplatz }}</span>{% endif %}
+        <br><span class="klein">Wer den Beleg in OPERA erzeugt hat. Wer ihn gedruckt oder nachgedruckt hat, hält OPERA nicht fest.</span></dd>
+      {% endif %}
       {# Das ist der OPERA-KOPF, nicht die Rechnungssumme. Liegen Anzahlungen
          auf demselben Folio, weist der Kopf nur den Rest aus — bei einer voll
          angezahlten Rechnung 0,00. Ohne diesen Zusatz las sich die Zeile als

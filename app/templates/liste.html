@@ -130,7 +130,7 @@
   {% elif tage_gesetzt %}<input type="hidden" name="tage" value="{{ anzeige_tage }}">{% endif %}
   <label for="suchfeld">Rechnung suchen</label>
   <input id="suchfeld" name="suche" value="{{ suche or '' }}" size="34"
-         placeholder="Rechnungsnr., Kunde, Gast, Zimmer oder Empfänger"
+         placeholder="Rechnungsnr., Kunde, Gast, Zimmer, Ersteller oder Empfänger"
          title="Sucht in der Arbeitsliste. Eine Nummer wird zusätzlich in OPERA gesucht.">
   <button class="haupt">Suchen</button>
   {% if suche %}<a class="knopf" href="/{% if status %}?status={{ status }}{% endif %}">Zurücksetzen</a>{% endif %}
@@ -213,6 +213,7 @@
     {{ kopf('kunde', 'Kunde') }}
     {{ kopf('gastname', 'Gast') }}
     {{ kopf('zimmer', 'Zimmer') }}
+    {{ kopf('erstellt_von', 'Erstellt von') }}
     {{ kopf('firmenbezug', 'Firmenbezug') }}
     {{ kopf('total_net', 'Netto', 'zahl') }}
     {{ kopf('total_gross', 'Brutto', 'zahl') }}
@@ -230,6 +231,10 @@
     <td class="breit">{{ r.kunde or '' }}</td>
     <td>{{ r.gastname or '—' }}</td>
     <td class="fest">{{ r.zimmer or '—' }}</td>
+    {# Wer den Beleg in OPERA erzeugt hat — nicht, wer ihn gedruckt hat: Das
+       gibt OPERA nicht her. Ohne lesbaren Namen die Benutzernummer. #}
+    <td class="klein">{% if r.erstellt_von %}{{ r.erstellt_von }}{% elif r.ersteller_id %}<span
+      title="Name nicht lesbar — der Datenbankbenutzer braucht Leserecht an APPLICATION$_USER">Benutzer {{ r.ersteller_id }}</span>{% else %}—{% endif %}</td>
     <td class="klein">
       {% if r.firmenbezug == 'EMPFAENGER' %}Empfänger{% elif r.firmenbezug == 'RESERVIERUNG' %}<span class="pruefung">Reservierung</span>{% else %}—{% endif %}
       {% if r.empfaenger_typ %} · {{ r.empfaenger_typ }}{% endif %}
@@ -250,7 +255,7 @@
     <td class="klein fest">{{ r.faellig_ab or '' }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="11" class="leer">
+  <tr><td colspan="12" class="leer">
     {% if suche %}Kein Treffer in der Arbeitsliste für „{{ suche }}“.
     {% elif status %}Keine Rechnung im Status „{{ status_namen.get(status, status) }}“.
     {% else %}Noch nichts eingelesen.{% endif %}
