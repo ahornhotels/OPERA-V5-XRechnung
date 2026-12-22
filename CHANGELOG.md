@@ -13,6 +13,22 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.12.0] – 2026-12-22
+
+### Neu: Filter „Erstellt von“
+
+- In der Übersicht unter den Status-Reitern: mehrere OPERA-Benutzer
+  ankreuzen (etwa die eigene Schicht), „Anwenden“. Liste und Zahlen an den
+  Reitern zeigen dann nur deren Rechnungen.
+- Die Auswahl wird je angemeldetem Benutzer gespeichert und bleibt, bis sie
+  geändert wird; Reiter, Sortierung und Zeitraum behalten sie. „Alle
+  Ersteller“ hebt sie auf. Beim Löschen eines Zugangs fällt sie mit weg.
+- „ohne Angabe“ wählt Rechnungen, deren Ersteller noch nicht nachgetragen ist.
+- Eine Suche geht weiter über alle Rechnungen; der Filter sagt dann, dass er
+  gerade nicht gilt.
+- Die Arbeitsliste bekommt beim Start die Tabelle `benutzer_ansicht`
+  (automatisch, nichts zu tun).
+
 ## [1.11.0] – 2026-12-21
 
 ### Neu: „Erstellt von“ in der Rechnungsübersicht

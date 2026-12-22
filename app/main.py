@@ -296,6 +296,30 @@ def reiter_reihe(cfg: dict, zaehler: dict, status: str = "") -> list[str]:
             or zaehler.get(store.MINDESTBETRAG) or status == store.MINDESTBETRAG]
 
 
+# Was beim Setzen des Filters "Erstellt von" von der Ansicht erhalten bleibt.
+_ANSICHT_FELDER = ("status", "suche", "sortieren", "richtung", "tage", "von", "bis")
+
+
+@app.post("/ansicht/ersteller")
+async def ersteller_filter(request: Request):
+    """Filter "Erstellt von" speichern (1.12.0), dann zurueck zur Liste.
+
+    Als POST mit Weiterleitung, nicht als GET-Parameter: Sonst stellte der
+    Zurueck-Knopf, ein Lesezeichen oder der Verlauf eine alte Auswahl wieder
+    her — dauerhaft, bis zur naechsten Aenderung."""
+    form = await request.form()
+    gewaehlt: list[int] = []
+    if not form.get("alle"):
+        for w in form.getlist("ersteller"):
+            try:
+                gewaehlt.append(int(w))
+            except (TypeError, ValueError):
+                pass
+    store.ersteller_filter_setzen(getattr(request.state, "benutzer", "") or "", gewaehlt)
+    teile = [(k, str(form.get(k))) for k in _ANSICHT_FELDER if form.get(k)]
+    return RedirectResponse("/" + ("?" + urlencode(teile) if teile else ""), status_code=303)
+
+
 @app.get("/", response_class=HTMLResponse)
 def uebersicht(request: Request, status: str = "", meldung: str = "",
                      sortieren: str = "", richtung: str = "", suche: str = "",
@@ -324,8 +348,27 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
     bis_datum = ""
     if zeitraum_gesetzt and not suche:
         ab_datum, bis_datum = von, bis
+    # Filter "Erstellt von" (1.12.0): je angemeldetem Benutzer gemerkt. Gesetzt
+    # wird er nur ueber das Filterformular (POST /ansicht/ersteller) — Reiter,
+    # Sortierung und Zurueck-Verweise brauchen ihn deshalb nicht mitzutragen.
+    # Eine Suche geht wie beim Zeitraum ueber alles: Wer eine Nummer hat,
+    # soll sie finden, auch wenn eine Kollegin der anderen Schicht sie erstellt hat.
+    benutzer = getattr(request.state, "benutzer", "") or ""
+    ersteller_auswahl = store.ersteller_auswahl()
+    # Nur Ersteller, die es in der Arbeitsliste gibt: Ein gespeicherter, dessen
+    # Rechnungen alle weg sind, filterte sonst unsichtbar weiter — ohne Haken,
+    # den man abwaehlen koennte, und mit leerer Liste.
+    vorhanden = {e["id"] for e in ersteller_auswahl}
+    gespeichert = store.ersteller_filter_lesen(benutzer)
+    ersteller_filter = [i for i in gespeichert if i in vorhanden]
+    if ersteller_filter != gespeichert:
+        # Auch dauerhaft weg: Sonst griffe ein ausgeblendeter Ersteller wieder,
+        # sobald er eine Rechnung hat — bei einer Liste, die "alle" anzeigte.
+        store.ersteller_filter_setzen(benutzer, ersteller_filter)
+    filter_wirkt = ersteller_filter if not suche else []
     alle = store.liste(status or None, reiter=True, sortieren=sortieren, richtung=richtung, suche=suche,
-                       ab_datum=ab_datum, bis_datum=bis_datum, limit=ANZEIGE_HOECHSTENS)
+                       ab_datum=ab_datum, bis_datum=bis_datum, limit=ANZEIGE_HOECHSTENS,
+                       ersteller=filter_wirkt)
 
     # Die Suche geht ueber die Arbeitsliste UND ueber OPERA. Sonst waere eine
     # Rechnung, die nie eingelesen wurde, in dieser Anwendung unauffindbar —
@@ -339,9 +382,12 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
     # anklicken, um zu sehen, ob dort etwas liegt.
     # Die Zahlen an den Reitern gelten fuer dasselbe Fenster wie die Liste —
     # sonst stuende "Neu 40" ueber einer Liste mit drei Zeilen.
+    ausgewaehlt = set(filter_wirkt)
     im_fenster = [r for r in bestand
                   if (not ab_datum or (r.get("issuedate") or "") >= ab_datum)
-                  and (not bis_datum or (r.get("issuedate") or "")[:10] <= bis_datum)]
+                  and (not bis_datum or (r.get("issuedate") or "")[:10] <= bis_datum)
+                  and (not ausgewaehlt
+                       or int(r.get("ersteller_id") or store.OHNE_ERSTELLER) in ausgewaehlt)]
     zaehler = {"": len(im_fenster)}
     for r in im_fenster:
         k = store.kategorie(r)
@@ -382,6 +428,8 @@ def uebersicht(request: Request, status: str = "", meldung: str = "",
         sortieren=sortieren if sortieren in store.SORTIERBAR else "",
         richtung=("auf" if (richtung or "").lower() == "auf" else "ab"),
         ohne_adresse=ohne_adresse,
+        ersteller_auswahl=ersteller_auswahl,
+        ersteller_filter=ersteller_filter, ersteller_filter_wirkt=bool(filter_wirkt),
         zahlungsarten_offen=not opera.zahlungscodes_bekannt(cfg),
         # Aufgaben aus der Nachpruefung: versendete Rechnungen, die in OPERA
         # inzwischen storniert sind oder einen anderen Empfaenger haben.

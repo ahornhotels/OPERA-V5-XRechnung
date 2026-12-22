@@ -4013,6 +4013,64 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
                "und sie ist so suchbar, wie sie dasteht")
         pruefe(940002 not in [r["bill_no"] for r in store.liste(suche="736")],
                "eine reine Zahl trifft nicht 'Benutzer 736'")
+        # --- Filter "Erstellt von" (1.12.0) ---
+        with store.verbindung() as con:
+            _ich = (con.execute("SELECT benutzer FROM sitzungen ORDER BY laeuft_ab DESC LIMIT 1").fetchone()
+                    or [""])[0]
+        try:
+            _f1r = klient.post("/ansicht/ersteller", data={"ersteller": "1876", "tage": "0"},
+                               follow_redirects=False)
+            pruefe(_f1r.status_code == 303 and _f1r.headers.get("location") == "/?tage=0",
+                   f"Filter setzen leitet zur Liste mit derselben Ansicht ({_f1r.headers.get('location')})")
+            _f1 = klient.get("/?tage=0").text
+            pruefe("/rechnung/940001?" in _f1 and "/rechnung/940002?" not in _f1,
+                   "der Filter zeigt nur die Rechnungen des gewaehlten Erstellers")
+            pruefe("1 ausgewählt" in _f1 and "gefiltert nach" in _f1,
+                   "die Auswahl steht im Filter, der Hinweis unter der Liste nennt ihn")
+            klient.get("/?ersteller=736&ersteller_setzen=1&alle=1&tage=0")
+            pruefe(store.ersteller_filter_lesen(_ich) == [1876],
+                   "ein GET (Zurueck-Knopf, Lesezeichen) aendert die Auswahl nicht")
+            pruefe("1 von " in _f1, "unter der Liste steht 'X von N', nicht 'alle N'")
+            _f2 = klient.get("/?tage=0").text
+            pruefe("/rechnung/940001?" in _f2 and "/rechnung/940002?" not in _f2,
+                   "die Auswahl bleibt gespeichert, auch ohne Angabe in der Adresse")
+            _f3 = klient.get("/?suche=Schmidt").text
+            pruefe("/rechnung/940002?" in _f3 and "gilt gerade nicht" in _f3,
+                   "eine Suche geht ueber alle und sagt es")
+            pruefe(store.ersteller_filter_lesen("ein_anderer") == [],
+                   "der Filter gilt je angemeldetem Benutzer")
+            _ids = [r["bill_no"] for r in store.liste(ersteller=[1876, 736], limit=100000)]
+            pruefe(940001 in _ids and 940002 in _ids and 900005 not in _ids,
+                   "mehrere Ersteller zugleich (die eigene Schicht)")
+            with store.verbindung() as con:
+                _ohne = con.execute("SELECT bill_no FROM rechnungen WHERE ersteller_id IS NULL LIMIT 1").fetchone()
+            if _ohne:
+                pruefe(_ohne[0] in [r["bill_no"] for r in store.liste(ersteller=[store.OHNE_ERSTELLER], limit=100000)],
+                       "'ohne Angabe' findet Rechnungen ohne bekannten Ersteller")
+            _wahl = {e["id"]: e for e in store.ersteller_auswahl()}
+            pruefe(_wahl.get(1876, {}).get("name") == "Anna Ärmel"
+                   and _wahl.get(736, {}).get("name") == "Benutzer 736",
+                   "die Auswahl nennt Namen, ohne Namen die Benutzernummer")
+            # Ein gespeicherter Ersteller ohne Rechnungen filtert nicht unsichtbar
+            store.ersteller_filter_setzen(_ich, [999999])
+            _f5 = klient.get("/?tage=0").text
+            pruefe("/rechnung/940001?" in _f5 and "<strong>alle</strong>" in _f5,
+                   "ein Ersteller ohne Rechnungen in der Liste filtert nicht weiter")
+            pruefe(store.ersteller_filter_lesen(_ich) == [],
+                   "und er wird dauerhaft entfernt, damit er spaeter nicht unbemerkt wieder greift")
+            # "ohne Angabe" = NULL und 0
+            store.setzen(940002, ersteller_id=0)
+            pruefe(940002 in [r["bill_no"] for r in store.liste(ersteller=[store.OHNE_ERSTELLER], limit=100000)],
+                   "'ohne Angabe' findet auch eine gespeicherte 0")
+            store.setzen(940002, ersteller_id=736)
+            store.ersteller_filter_setzen("weg", [1876])
+            store.ersteller_filter_loeschen("weg")
+            pruefe(store.ersteller_filter_lesen("weg") == [], "der Filter faellt mit dem Zugang weg")
+        finally:
+            klient.post("/ansicht/ersteller", data={"alle": "1", "tage": "0"})
+            _f4 = klient.get("/?tage=0").text
+        pruefe("/rechnung/940002?" in _f4 and "/rechnung/940001?" in _f4,
+               "'Alle Ersteller' hebt den Filter auf")
         _so2 = [r["bill_no"] for r in store.liste(sortieren="erstellt_von", richtung="auf")
                 if r["bill_no"] in (940001, 940002)]
         pruefe(_so2 == [940001, 940002], f"sortiert nach Erstellt von, wie angezeigt ({_so2})")

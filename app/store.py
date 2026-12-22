@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS sitzungen (
     rolle    TEXT NOT NULL,
     laeuft_ab TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS benutzer_ansicht (
+    benutzer  TEXT PRIMARY KEY,
+    ersteller TEXT
+);
 """
 
 # status: neu | pruefung | bereit | gesendet | fehler | ignoriert
@@ -215,6 +219,9 @@ SOLL_SPALTEN = {
     "sitzungen": {
         "token": "TEXT", "benutzer": "TEXT", "rolle": "TEXT", "laeuft_ab": "TEXT",
     },
+    # Seit 1.12.0: Filter "Erstellt von" je angemeldetem Benutzer — wer nach
+    # dem Anmelden die Liste oeffnet, sieht gleich seine Schicht.
+    "benutzer_ansicht": {"benutzer": "TEXT", "ersteller": "TEXT"},
 }
 
 
@@ -277,7 +284,7 @@ def rechnung_anlegen(row: dict, wartezeit_minuten: int) -> bool:
              # Kam die Zeile aus einer Abfrage mit Gast und Zimmer, sind sie
              # gelesen — auch wenn leer (Gruppe ohne Gast).
              jetzt() if ("gastname" in row or "zimmer" in row) else None,
-             row.get("ersteller_id") or None,
+             int(row.get("ersteller_id") or 0) or None,
              ANZEIGE_STAND if "ersteller_id" in row else None,
              jetzt(), faellig),
         )
@@ -305,7 +312,7 @@ def anzeige_nachtragen(zeilen: list[dict]) -> int:
             nur_gast.append((gast, zimmer, jetzt(), int(z["bill_no"]), gast or "", zimmer or ""))
             continue
         try:
-            ersteller = int(z["ersteller_id"]) if z.get("ersteller_id") not in (None, "") else None
+            ersteller = (int(z["ersteller_id"]) or None) if z.get("ersteller_id") not in (None, "") else None
         except (TypeError, ValueError):
             ersteller = None
         werte.append((gast, zimmer, ersteller, ersteller, jetzt(), ANZEIGE_STAND,
@@ -331,6 +338,63 @@ def anzeige_nachtragen(zeilen: list[dict]) -> int:
                        OR IFNULL(ersteller_id, 0) <> ?
                        OR gast_gelesen IS NULL OR IFNULL(anzeige_stand, 0) < ?)""", werte)
         return con.total_changes - vorher
+
+
+# Im Filter "Erstellt von": Rechnungen ohne bekannten Ersteller (vor 1.11.0
+# eingelesen und noch nicht nachgetragen).
+OHNE_ERSTELLER = 0
+
+
+def ersteller_bedingung(ids: list[int]) -> tuple[str, list]:
+    echte = [int(i) for i in ids if int(i) != OHNE_ERSTELLER]
+    teile = []
+    if echte:
+        teile.append("ersteller_id IN (" + ",".join("?" * len(echte)) + ")")
+    if OHNE_ERSTELLER in [int(i) for i in ids]:
+        # Wie in ersteller_auswahl gezaehlt: NULL und 0 sind "ohne Angabe".
+        teile.append("IFNULL(ersteller_id, 0) = 0")
+    return "(" + " OR ".join(teile) + ")", echte
+
+
+def ersteller_auswahl() -> list[dict]:
+    """Alle Ersteller der Arbeitsliste fuer den Filter: Nummer, Anzeige und
+    Anzahl, nach Name sortiert. Ohne lesbaren Namen "Benutzer <Nummer>"."""
+    with verbindung() as con:
+        zeilen = con.execute(
+            """SELECT IFNULL(ersteller_id, 0) AS id, MAX(erstellt_von) AS name, COUNT(*) AS anzahl
+                 FROM rechnungen GROUP BY IFNULL(ersteller_id, 0)""").fetchall()
+    aus = []
+    for z in zeilen:
+        i = int(z["id"])
+        name = z["name"] or ("ohne Angabe" if i == OHNE_ERSTELLER else f"Benutzer {i}")
+        aus.append({"id": i, "name": name, "anzahl": int(z["anzahl"])})
+    # "ohne Angabe" ans Ende, sonst nach Name ohne Ruecksicht auf Gross/Klein
+    return sorted(aus, key=lambda e: (e["id"] == OHNE_ERSTELLER, e["name"].casefold()))
+
+
+def ersteller_filter_lesen(benutzer: str) -> list[int]:
+    with verbindung() as con:
+        z = con.execute("SELECT ersteller FROM benutzer_ansicht WHERE benutzer = ?",
+                        (benutzer or "",)).fetchone()
+    if not z or not z["ersteller"]:
+        return []
+    try:
+        return [int(x) for x in str(z["ersteller"]).split(",") if x.strip()]
+    except ValueError:
+        return []
+
+
+def ersteller_filter_loeschen(benutzer: str) -> None:
+    with verbindung() as con:
+        con.execute("DELETE FROM benutzer_ansicht WHERE benutzer = ?", (benutzer or "",))
+
+
+def ersteller_filter_setzen(benutzer: str, ids: list[int]) -> None:
+    wert = ",".join(str(int(i)) for i in sorted(set(ids)))
+    with verbindung() as con:
+        con.execute("INSERT INTO benutzer_ansicht (benutzer, ersteller) VALUES (?, ?) "
+                    "ON CONFLICT(benutzer) DO UPDATE SET ersteller = excluded.ersteller",
+                    (benutzer or "", wert))
 
 
 def ersteller_ohne_namen() -> list[int]:
@@ -384,13 +448,22 @@ SORTIERBAR = {
 
 def liste(status: str | None = None, limit: int = 300,
           sortieren: str = "", richtung: str = "", suche: str = "",
-          ab_datum: str = "", bis_datum: str = "", reiter: bool = False) -> list[dict]:
+          ab_datum: str = "", bis_datum: str = "", reiter: bool = False,
+          ersteller: list[int] | None = None) -> list[dict]:
     """ab_datum / bis_datum (JJJJ-MM-TT): nur Rechnungen mit Rechnungsdatum
     ab bzw. bis einschliesslich diesem Tag — fuer die Anzeige "letzte N Tage"
-    und den Zeitraum von/bis. Leer: keine Grenze."""
+    und den Zeitraum von/bis. Leer: keine Grenze.
+
+    ersteller: nur Rechnungen dieser OPERA-Benutzer (FOLIO$_TAX.INSERT_USER).
+    OHNE_ERSTELLER steht fuer Rechnungen ohne bekannten Ersteller. Leer oder
+    None: kein Filter."""
     sql = "SELECT * FROM rechnungen"
     args: list = []
     bedingungen: list[str] = []
+    if ersteller:
+        bed, arg = ersteller_bedingung(ersteller)
+        bedingungen.append(bed)
+        args += arg
     if ab_datum:
         bedingungen.append("issuedate >= ?")
         args.append(ab_datum)
