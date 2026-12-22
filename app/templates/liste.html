@@ -89,6 +89,39 @@
   {% endfor %}
 </nav>
 
+{# Filter "Erstellt von" (1.12.0): mehrere OPERA-Benutzer ankreuzen, etwa die
+   eigene Schicht. Die Auswahl gilt je angemeldetem Benutzer und bleibt, bis
+   sie geaendert wird; Reiter, Sortierung und Zeitraum behalten sie. #}
+{% if ersteller_auswahl %}
+<details class="ersteller-filter"{% if ersteller_filter %} open{% endif %}>
+  <summary>Erstellt von:
+    {% if not ersteller_filter %}<strong>alle</strong>
+    {% else %}<strong>{{ ersteller_filter|length }} ausgewählt</strong>
+      {% if not ersteller_filter_wirkt %}<span class="klein"> — gilt gerade nicht, die Suche geht über alle</span>{% endif %}
+    {% endif %}</summary>
+  <form method="post" action="/ansicht/ersteller">
+    {% if suche %}<input type="hidden" name="suche" value="{{ suche }}">{% endif %}
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    {% if sortieren %}<input type="hidden" name="sortieren" value="{{ sortieren }}">
+    <input type="hidden" name="richtung" value="{{ richtung }}">{% endif %}
+    {% if zeitraum_gesetzt %}{% if von %}<input type="hidden" name="von" value="{{ von }}">{% endif %}
+    {% if bis %}<input type="hidden" name="bis" value="{{ bis }}">{% endif %}
+    {% elif tage_gesetzt %}<input type="hidden" name="tage" value="{{ anzeige_tage }}">{% endif %}
+    <div class="ersteller-wahl">
+      {% for e in ersteller_auswahl %}
+      <label><input type="checkbox" name="ersteller" value="{{ e.id }}"
+             {{ 'checked' if e.id in ersteller_filter }}> {{ e.name }}
+        <span class="anzahl" title="Rechnungen in der Arbeitsliste insgesamt">{{ e.anzahl }}</span></label>
+      {% endfor %}
+    </div>
+    <button class="haupt">Anwenden</button>
+    {% if ersteller_filter %}<button name="alle" value="1">Alle Ersteller</button>{% endif %}
+    <span class="klein">Die Auswahl bleibt für Ihre Anmeldung gespeichert. Die Zahl nennt alle
+      Rechnungen des Erstellers in der Arbeitsliste, über alle Status.</span>
+  </form>
+</details>
+{% endif %}
+
 {# Wie weit zurueck die Liste ANZEIGT. Das ist nicht der Zeitraum beim
    Einlesen oben: Eingelesenes bleibt in der Arbeitsliste, auch wenn es aus
    dem Anzeigefenster faellt. #}
@@ -104,7 +137,9 @@
   <span class="klein">
     {% if zeitraum_gesetzt and not suche %}{% if anzeige_ab %}vom {{ anzeige_ab }} {% endif %}{% if anzeige_bis %}bis {{ anzeige_bis }} {% endif %}· {{ zaehler.get('', 0) }} von {{ gesamt }} Rechnungen der Arbeitsliste
     {% elif anzeige_ab %}ab {{ anzeige_ab }} · {{ zaehler.get('', 0) }} von {{ gesamt }} Rechnungen der Arbeitsliste
+    {% elif ersteller_filter_wirkt %}{{ zaehler.get('', 0) }} von {{ gesamt }} Rechnungen der Arbeitsliste
     {% else %}alle {{ gesamt }} Rechnungen der Arbeitsliste{% endif %}
+    {% if ersteller_filter_wirkt %} · <strong>gefiltert nach „Erstellt von“</strong>{% endif %}
     {% if rechnungen|length >= anzeige_hoechstens %} · <strong>gezeigt werden höchstens {{ anzeige_hoechstens }}</strong>{% endif %}
   </span>
 </form>

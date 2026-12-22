@@ -250,6 +250,14 @@ Anwendung aus `APPLICATION$_USER`; fehlt dem Datenbankbenutzer dafür das
 Leserecht, steht dort nur „Benutzer“ mit der Nummer — alles andere läuft
 weiter. Auch nach dem Ersteller lässt sich suchen.
 
+**Filter „Erstellt von“** (unter den Status-Reitern): Aufklappen, die
+gewünschten Mitarbeiter ankreuzen — etwa die eigene Schicht — und
+**„Anwenden“**. Die Liste und die Zahlen an den Reitern zeigen dann nur deren
+Rechnungen. Die Auswahl bleibt für Ihre Anmeldung gespeichert, auch nach dem
+Abmelden; jede Kollegin hat ihre eigene. **„Alle Ersteller“** hebt sie auf.
+„ohne Angabe“ sind Rechnungen, deren Ersteller noch nicht nachgetragen ist.
+Eine **Suche** geht immer über alle Rechnungen, auch bei gesetztem Filter.
+
 Für Rechnungen, die vor Version 1.10.0 (Gast, Zimmer) bzw. 1.11.0 (Ersteller)
 eingelesen wurden, werden die Felder von selbst nachgetragen: bei jedem Einlesen bis zu
 200 Rechnungen, neueste zuerst. Dafür muss nichts getan werden — insbesondere

@@ -283,3 +283,11 @@ label:has(> .tipp){position:relative}
 .hinweis.aufgabe{border-left:4px solid var(--warn);padding:.3rem .7rem;color:var(--text)}
 .anordnung select,.anordnung input{padding:.2rem .35rem;border:1px solid var(--rand);border-radius:3px;background:#fff;font:inherit}
 .anordnung td:first-child{white-space:nowrap}
+
+/* Filter "Erstellt von" (1.12.0) */
+.ersteller-filter{margin:.2rem 0 .8rem;padding:.5rem .8rem;background:var(--karte);
+  border-radius:6px}
+.ersteller-filter summary{cursor:pointer}
+.ersteller-wahl{display:flex;flex-wrap:wrap;gap:.3rem 1rem;margin:.6rem 0}
+.ersteller-wahl label{display:flex;align-items:center;gap:.35rem;white-space:nowrap}
+.ersteller-wahl .anzahl{font-size:.78rem;color:var(--gedaempft)}

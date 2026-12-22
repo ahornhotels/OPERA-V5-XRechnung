@@ -158,6 +158,8 @@ def loeschen(benutzer: str) -> str | None:
     daten.pop(benutzer, None)
     _speichern(daten)
     sitzungen_beenden(benutzer)
+    # Sonst erbte ein spaeter gleich benannter Zugang den alten Filter.
+    store.ersteller_filter_loeschen(benutzer)
     return None
 
 
