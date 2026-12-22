@@ -1689,7 +1689,7 @@ kandidaten = [
      "company_name": "Beispiel GmbH", "payee_name": "Beispiel GmbH", "account_code": 4711,
      "empfaenger_typ": "COMPANY", "empfaenger_land": "DE", "firmenbezug": "EMPFAENGER",
      "leitweg_id": None, "kennzeichen": 0, "invoice_no": "1",
-     "gastname": "Mustermann, Erika", "zimmer": "412"},
+     "gastname": "Mustermann, Erika", "zimmer": "412", "ersteller_id": 209},
     # Firma nur an der Reservierung -> Pruefung
     {"bill_no": 900002, "issuedate": "2026-09-01", "total_gross": 300.0, "total_net": 260.0,
      "company_name": "Beispiel GmbH", "payee_name": "Herr Schulz", "account_code": None,
@@ -1849,6 +1849,9 @@ store.setzen(900005, empfaenger="handarbeit@beispiel.de", status="bereit")
 pruefe(store.rechnung(900001).get("gastname") == "Mustermann, Erika"
        and store.rechnung(900001).get("zimmer") == "412",
        "Einlesen legt Gastname und Zimmer in der Arbeitsliste ab")
+pruefe(store.rechnung(900001).get("ersteller_id") == 209
+       and store.rechnung(900001).get("anzeige_stand") == store.ANZEIGE_STAND,
+       "Einlesen legt die Nummer des Erstellers ab, der Nachtrag hat nichts mehr zu tun")
 pruefe(not store.rechnung(900005).get("gastname"), "ohne Gast bleibt das Feld leer")
 for _k in kandidaten:
     if _k["bill_no"] == 900005:
@@ -3928,14 +3931,15 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         with store.verbindung() as con:
             con.execute("UPDATE rechnungen SET gast_gelesen = NULL, gastname = NULL, zimmer = NULL "
                         "WHERE bill_no IN (940001, 940002)")
-            con.execute("UPDATE rechnungen SET gast_gelesen = '2026-01-01' "
-                        "WHERE bill_no NOT IN (940001, 940002)")
+            con.execute("UPDATE rechnungen SET gast_gelesen = '2026-01-01', anzeige_stand = ? "
+                        "WHERE bill_no NOT IN (940001, 940002)", (store.ANZEIGE_STAND,))
         _gefragt = []
 
         def _such_nach(cfg, begriff):
             _gefragt.append(begriff)
             if begriff == "940001":
-                return [{"bill_no": 940001, "gastname": "Müller, Hans", "zimmer": "1412"},
+                return [{"bill_no": 940001, "gastname": "Müller, Hans", "zimmer": "1412",
+                         "ersteller_id": 1876},
                         {"bill_no": 99940001, "gastname": "Falsch", "zimmer": "1"}]
             return []
         opera.suchen = _such_nach
@@ -3972,6 +3976,87 @@ with TestClient(app, client=("127.0.0.1", 50000)) as klient:
         pruefe("gehören <strong>nicht</strong>" not in klient.get("/?suche=940001").text,
                "ohne Zimmertreffer kein solcher Hinweis")
         store.setzen(940002, zimmer="207")
+        # --- Erstellt von (1.11.0) ---
+        pruefe(store.rechnung(940001)["ersteller_id"] == 1876,
+               "der Nachtrag uebernimmt auch die Nummer des Erstellers")
+        # Altbestand aus 1.10.0: Gast schon gelesen, Stand 1 -> wird erneut nachgeholt
+        with store.verbindung() as con:
+            con.execute("UPDATE rechnungen SET gast_gelesen = '2026-12-01', anzeige_stand = 1, "
+                        "ersteller_id = NULL WHERE bill_no = 940002")
+        opera.suchen = lambda cfg, begriff: ([{"bill_no": 940002, "gastname": "Schmidt, Eva",
+                                               "zimmer": "207", "ersteller_id": 736}]
+                                             if begriff == "940002" else [])
+        ablauf.anzeige_nachholen(cfg)
+        pruefe(store.rechnung(940002)["ersteller_id"] == 736
+               and store.rechnung(940002)["anzeige_stand"] == store.ANZEIGE_STAND,
+               "Belege aus 1.10.0 bekommen den Ersteller nachgetragen")
+        _echt_bn = opera.benutzernamen
+        _bn_gefragt = []
+        def _bn(cfg, ids):
+            _bn_gefragt.append(sorted(ids))
+            return {1876: "Anna Ärmel"}
+        opera.benutzernamen = _bn
+        try:
+            ablauf.namen_aufloesen(cfg)
+            pruefe(_bn_gefragt == [[736, 1876]], f"Namen werden je Ersteller einmal gefragt ({_bn_gefragt})")
+            pruefe(store.rechnung(940001)["erstellt_von"] == "Anna Ärmel"
+                   and store.rechnung(940002)["erstellt_von"] is None,
+                   "der aufloesbare bekommt den vollen Namen, der andere bleibt offen")
+            _bn_gefragt.clear()
+            ablauf.namen_aufloesen(cfg)
+            pruefe(_bn_gefragt == [], "ein nicht aufloesbarer Ersteller wird nicht gleich wieder gefragt")
+            ablauf._namen_versucht.clear()
+            ablauf.namen_aufloesen(cfg)
+            pruefe(_bn_gefragt == [[736]], "nach der Wartezeit wieder, ein Ersteller mit Namen nie")
+            opera.benutzernamen = lambda cfg, ids: (_ for _ in ()).throw(RuntimeError("ORA-00942"))
+            ablauf._namen_versucht.clear()
+            pruefe(ablauf.namen_aufloesen(cfg) == 0, "fehlendes Recht haelt nichts an")
+            _echt_eon = store.ersteller_ohne_namen
+            store.ersteller_ohne_namen = lambda: (_ for _ in ()).throw(RuntimeError("database is locked"))
+            try:
+                pruefe(ablauf.namen_aufloesen(cfg) == 0, "auch ein Fehler der Arbeitsliste wirft nicht")
+            finally:
+                store.ersteller_ohne_namen = _echt_eon
+        finally:
+            opera.benutzernamen = _echt_bn
+        _echt_abf = opera.db.abfrage
+        opera.db.abfrage = lambda sql, p=None: (_ for _ in ()).throw(RuntimeError("ORA-01031: insufficient privileges"))
+        try:
+            pruefe(opera.benutzernamen(cfg, [1, 2]) == {}, "ohne Leserecht liefert benutzernamen nichts, ohne Fehler")
+        finally:
+            opera.db.abfrage = _echt_abf
+        opera.db.abfrage = lambda sql, p=None: ([{"benutzer_id": 5, "login": "AMUELLER", "voller_name": "  "}]
+                                                if p and p.get("benutzer_id") == 5 else
+                                                [{"benutzer_id": 6, "login": "X", "voller_name": "Bernd  Brot"}])
+        try:
+            pruefe(opera.benutzernamen(cfg, [5, 6]) == {5: "AMUELLER", 6: "Bernd Brot"},
+                   "ohne Namen am Profil steht der Login")
+        finally:
+            opera.db.abfrage = _echt_abf
+        # Wechselt der Ersteller in OPERA, gilt der alte Name nicht mehr
+        store.anzeige_nachtragen([{"bill_no": 940001, "gastname": "Müller, Hans", "zimmer": "1412",
+                                   "ersteller_id": 1876}])
+        pruefe(store.rechnung(940001)["erstellt_von"] == "Anna Ärmel",
+               "gleicher Ersteller: der Name bleibt")
+        opera.suchen = _stub_such
+        _se = klient.get("/?suche=Ärmel").text
+        pruefe("Anna Ärmel" in _se and "Erstellt von</a>" in _se,
+               "die Uebersicht zeigt den Ersteller und findet ihn")
+        pruefe(940001 in [r["bill_no"] for r in store.liste(suche="aermel")],
+               "auch in der anderen Umlautschreibweise")
+        pruefe("Benutzer 736" in klient.get("/?suche=940002").text,
+               "ohne lesbaren Namen steht die Benutzernummer")
+        pruefe([r["bill_no"] for r in store.liste(suche="Benutzer 736")] == [940002],
+               "und sie ist so suchbar, wie sie dasteht")
+        pruefe(940002 not in [r["bill_no"] for r in store.liste(suche="736")],
+               "eine reine Zahl trifft nicht 'Benutzer 736'")
+        _so2 = [r["bill_no"] for r in store.liste(sortieren="erstellt_von", richtung="auf")
+                if r["bill_no"] in (940001, 940002)]
+        pruefe(_so2 == [940001, 940002], f"sortiert nach Erstellt von, wie angezeigt ({_so2})")
+        store.anzeige_nachtragen([{"bill_no": 940001, "gastname": "Müller, Hans", "zimmer": "1412"}])
+        pruefe(store.rechnung(940001)["ersteller_id"] == 1876
+               and store.rechnung(940001)["erstellt_von"] == "Anna Ärmel",
+               "eine Zeile ohne Ersteller-Spalte laesst den Ersteller stehen")
         _sg = klient.get("/?suche=Schmidt").text
         pruefe("Gast</a>" in _sg and "Zimmer</a>" in _sg
                and "Schmidt, Eva" in _sg and ">207<" in _sg,

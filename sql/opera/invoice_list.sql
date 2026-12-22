@@ -48,6 +48,9 @@ SELECT f.bill_no,
        -- Fuer die Spalte "Kunde" der Arbeitsliste. Fehlte, dann blieb bei
        -- Belegen ohne Firmennamen die Spalte leer.
        f.payee_name,
+       -- Wer den Beleg erzeugt hat (1.11.0). Nur die Nummer: Der Name kommt
+       -- getrennt aus benutzer_name.sql, siehe dort.
+       f.insert_user                                 AS ersteller_id,
        -- Gast und Zimmer fuer die Uebersicht (Anzeige und Suche). Derselbe
        -- Ausdruck wie in invoice_header.sql: der Gast der RESERVIERUNG, nicht
        -- der Zahler, ohne Rueckfall auf das Firmenfeld. Bei Gruppen hoechstens

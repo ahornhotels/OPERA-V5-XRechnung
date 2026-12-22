@@ -42,6 +42,9 @@ SELECT f.bill_no,
        n.name_type                                   AS empfaenger_typ,
        adr.country                                   AS empfaenger_land,
        NVL(ar.account_name, NVL(f.payee_name, f.company_name)) AS kunde,
+       -- Wer den Beleg erzeugt hat (1.11.0). Nur die Nummer: Der Name kommt
+       -- getrennt aus benutzer_name.sql, siehe dort.
+       f.insert_user                                 AS ersteller_id,
        -- Gast und Zimmer fuer die Uebersicht (Anzeige und Suche). Derselbe
        -- Ausdruck wie in invoice_header.sql: der Gast der RESERVIERUNG, nicht
        -- der Zahler, ohne Rueckfall auf das Firmenfeld. Bei Gruppen hoechstens
