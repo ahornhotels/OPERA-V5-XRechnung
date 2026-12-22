@@ -197,6 +197,13 @@ SOLL_SPALTEN = {
         # dann holt ablauf.anzeige_nachholen sie schrittweise nach. Ohne den
         # Vermerk fragte der Nachtrag bei jeder Gruppe ohne Gast erneut nach.
         "gast_gelesen": "TEXT",
+        # Wer den Beleg in OPERA erzeugt hat (FOLIO$_TAX.INSERT_USER) und sein
+        # voller Name. Getrennt, weil der Name aus einer eigenen Abfrage kommt,
+        # die je Haus an fehlenden Rechten scheitern kann.
+        "ersteller_id": "INTEGER", "erstellt_von": "TEXT",
+        # Stand der Anzeigefelder: kleiner als ANZEIGE_STAND heisst, der
+        # Nachtrag (ablauf.anzeige_nachholen) hat diesen Beleg noch vor sich.
+        "anzeige_stand": "INTEGER",
         "empfaenger": "TEXT", "status": "TEXT", "xml_pfad": "TEXT",
         "fehler": "TEXT", "zuerst_gesehen": "TEXT", "faellig_ab": "TEXT",
         "gesendet_am": "TEXT",
@@ -258,9 +265,9 @@ def rechnung_anlegen(row: dict, wartezeit_minuten: int) -> bool:
             """INSERT INTO rechnungen
                (bill_no, resort, invoice_no, issuedate, total_net, total_gross,
                 kunde, leitweg_id, firmenbezug, empfaenger_typ, empfaenger_land,
-                city_ledger, name_id, gastname, zimmer, gast_gelesen, status,
-                zuerst_gesehen, faellig_ab)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'neu', ?, ?)""",
+                city_ledger, name_id, gastname, zimmer, gast_gelesen, ersteller_id,
+                anzeige_stand, status, zuerst_gesehen, faellig_ab)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'neu', ?, ?)""",
             (row["bill_no"], row.get("resort"), row.get("invoice_no"),
              row.get("issuedate"), row.get("total_net"), row.get("total_gross"),
              row.get("kunde"), row.get("leitweg_id"), row.get("firmenbezug"),
@@ -270,9 +277,15 @@ def rechnung_anlegen(row: dict, wartezeit_minuten: int) -> bool:
              # Kam die Zeile aus einer Abfrage mit Gast und Zimmer, sind sie
              # gelesen — auch wenn leer (Gruppe ohne Gast).
              jetzt() if ("gastname" in row or "zimmer" in row) else None,
+             row.get("ersteller_id") or None,
+             ANZEIGE_STAND if "ersteller_id" in row else None,
              jetzt(), faellig),
         )
     return True
+
+
+# 1 = Gast und Zimmer (1.10.0), 2 = dazu der Ersteller (1.11.0).
+ANZEIGE_STAND = 2
 
 
 def anzeige_nachtragen(zeilen: list[dict]) -> int:
@@ -280,14 +293,24 @@ def anzeige_nachtragen(zeilen: list[dict]) -> int:
     Unbekannte Nummern bleiben unberuehrt (es wird nichts angelegt). Leere
     Werte aus OPERA leeren auch das Feld — sonst bliebe ein entfernter Gast
     stehen und wuerde weiter gefunden. Gibt die Zahl geaenderter Belege zurueck."""
-    werte = []
+    werte, nur_gast = [], []
     for z in zeilen or []:
         if not z.get("bill_no"):
             continue
         gast = str(z.get("gastname") or "").strip() or None
         zimmer = str(z.get("zimmer") or "").strip() or None
-        werte.append((gast, zimmer, jetzt(), int(z["bill_no"]), gast or "", zimmer or ""))
-    if not werte:
+        if "ersteller_id" not in z:
+            # Eine Zeile ohne die Spalte sagt nichts ueber den Ersteller — ihn
+            # dann nicht leeren, und den Stand nicht hochsetzen.
+            nur_gast.append((gast, zimmer, jetzt(), int(z["bill_no"]), gast or "", zimmer or ""))
+            continue
+        try:
+            ersteller = int(z["ersteller_id"]) if z.get("ersteller_id") not in (None, "") else None
+        except (TypeError, ValueError):
+            ersteller = None
+        werte.append((gast, zimmer, ersteller, ersteller, jetzt(), ANZEIGE_STAND,
+                      int(z["bill_no"]), gast or "", zimmer or "", ersteller or 0, ANZEIGE_STAND))
+    if not werte and not nur_gast:
         return 0
     with verbindung() as con:
         vorher = con.total_changes
@@ -295,21 +318,48 @@ def anzeige_nachtragen(zeilen: list[dict]) -> int:
             """UPDATE rechnungen SET gastname = ?, zimmer = ?, gast_gelesen = ?
                 WHERE bill_no = ?
                   AND (IFNULL(gastname, '') <> ? OR IFNULL(zimmer, '') <> ?
-                       OR gast_gelesen IS NULL)""", werte)
+                       OR gast_gelesen IS NULL)""", nur_gast)
+        # Wechselt der Ersteller (kommt praktisch nicht vor), gilt der Name
+        # nicht mehr; namen_aufloesen holt den neuen.
+        con.executemany(
+            """UPDATE rechnungen SET gastname = ?, zimmer = ?,
+                      erstellt_von = CASE WHEN IFNULL(ersteller_id, 0) = IFNULL(?, 0)
+                                          THEN erstellt_von END,
+                      ersteller_id = ?, gast_gelesen = ?, anzeige_stand = ?
+                WHERE bill_no = ?
+                  AND (IFNULL(gastname, '') <> ? OR IFNULL(zimmer, '') <> ?
+                       OR IFNULL(ersteller_id, 0) <> ?
+                       OR gast_gelesen IS NULL OR IFNULL(anzeige_stand, 0) < ?)""", werte)
         return con.total_changes - vorher
 
 
-def ohne_gast_gelesen(hoechstens: int) -> list[int]:
-    """Belege, fuer die Gast und Zimmer noch nie aus OPERA kamen — neueste zuerst."""
+def ersteller_ohne_namen() -> list[int]:
     with verbindung() as con:
         return [r[0] for r in con.execute(
-            "SELECT bill_no FROM rechnungen WHERE gast_gelesen IS NULL "
-            "ORDER BY bill_no DESC LIMIT ?", (int(hoechstens),))]
+            "SELECT DISTINCT ersteller_id FROM rechnungen "
+            "WHERE ersteller_id IS NOT NULL AND erstellt_von IS NULL")]
+
+
+def namen_setzen(namen: dict[int, str]) -> None:
+    with verbindung() as con:
+        con.executemany("UPDATE rechnungen SET erstellt_von = ? "
+                        "WHERE ersteller_id = ? AND erstellt_von IS NULL",
+                        [(n, i) for i, n in namen.items()])
+
+
+def ohne_gast_gelesen(hoechstens: int) -> list[int]:
+    """Belege, deren Anzeigefelder (Gast, Zimmer, Ersteller) noch nicht auf dem
+    Stand ANZEIGE_STAND sind — neueste zuerst."""
+    with verbindung() as con:
+        return [r[0] for r in con.execute(
+            "SELECT bill_no FROM rechnungen "
+            "WHERE gast_gelesen IS NULL OR IFNULL(anzeige_stand, 0) < ? "
+            "ORDER BY bill_no DESC LIMIT ?", (ANZEIGE_STAND, int(hoechstens)))]
 
 
 def gast_gelesen_vermerken(bill_no: int) -> None:
     """In OPERA nicht (mehr) zu finden: nicht bei jedem Lauf erneut fragen."""
-    setzen(bill_no, gast_gelesen=jetzt())
+    setzen(bill_no, gast_gelesen=jetzt(), anzeige_stand=ANZEIGE_STAND)
 
 
 def rechnung(bill_no: int) -> dict | None:
@@ -327,6 +377,8 @@ SORTIERBAR = {
     "total_gross": "total_gross", "empfaenger": "empfaenger",
     "status": "status", "faellig_ab": "faellig_ab",
     "gastname": "gastname", "zimmer": "zimmer",
+    # Wie angezeigt: ohne lesbaren Namen "Benutzer <Nummer>".
+    "erstellt_von": "COALESCE(erstellt_von, 'Benutzer ' || ersteller_id)",
 }
 
 
@@ -361,11 +413,15 @@ def liste(status: str | None = None, limit: int = 300,
     begriff = (suche or "").strip()
     if begriff:
         # Rechnungsnummer, Belegnummer, Kunde, Empfaenger, Kaeuferreferenz,
-        # Gastname und Zimmer.
+        # Gastname, Zimmer und Ersteller.
         # Wer eine Nummer sucht, hat sie meist vollstaendig; wer einen Namen
         # sucht, selten — deshalb ueberall LIKE.
         felder = ("CAST(bill_no AS TEXT)", "invoice_no", "kunde",
-                  "empfaenger", "buyerreference", "gastname")
+                  "empfaenger", "buyerreference", "gastname",
+                  # Eine reine Zahl ist eine Rechnungs- oder Zimmernummer, kein
+                  # "Benutzer 12" — sonst kaemen bei "12" alle seine Belege mit.
+                  "erstellt_von" if begriff.isdigit()
+                  else "COALESCE(erstellt_von, 'Benutzer ' || ersteller_id)")
         # Auch in der anderen Schreibweise: Die Liste zeigt seit 1.5.4 den
         # Alternate Name ("Müller"), in OPERA steht oft "Mueller".
         varianten = umlaut_varianten(begriff)
@@ -385,7 +441,8 @@ def liste(status: str | None = None, limit: int = 300,
         # mit zwanzig Leerzeilen beginnt, beantwortet keine Frage.
         # Zimmer erst nach Laenge: als Text kaeme "1412" vor "207".
         wert = (f"LENGTH({spalte}) {ab}, {spalte}" if spalte == "zimmer"
-                else f"{spalte} COLLATE NOCASE" if spalte == "gastname" else spalte)
+                else f"{spalte} COLLATE NOCASE" if spalte == "gastname"
+                or spalte.startswith("COALESCE(erstellt_von") else spalte)
         sql += f" ORDER BY (({spalte} IS NULL) OR ({spalte} = '')), {wert} {ab}, bill_no DESC"
     else:
         sql += " ORDER BY issuedate DESC, bill_no DESC"

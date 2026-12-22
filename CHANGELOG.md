@@ -13,6 +13,27 @@ folgt dem Schema **Haupt.Neben.Korrektur**:
 Die Nummer steht in der Datei `VERSION`, in der Fußzeile der Oberfläche und
 unter „Konfiguration“. Zu jeder Version gibt es auf GitHub ein Release.
 
+## [1.11.0] – 2026-12-21
+
+### Neu: „Erstellt von“ in der Rechnungsübersicht
+
+- Neue Spalte **Erstellt von**: der OPERA-Benutzer, der die Rechnung erzeugt
+  hat (`FOLIO$_TAX.INSERT_USER`), mit vollem Namen aus seinem Namensprofil
+  (`APPLICATION$_USER.PERSON_NAME_ID` → `NAME`), sonst sein Login. Sortierbar
+  und durchsuchbar. Die Detailseite nennt zusätzlich Gast, Zimmer und den
+  Arbeitsplatz (`TERMINAL`).
+- „Gedruckt von“ gibt OPERA nicht her: Ein Nachdruck hinterlässt am Beleg
+  keinen Benutzer.
+- Der Name kommt aus einer eigenen Abfrage (`benutzer_name.sql`). Fehlt dem
+  Datenbankbenutzer das Leserecht an `APPLICATION$_USER`, steht nur die
+  Benutzernummer da („Benutzer 736“, auch so suchbar); Einlesen und Versand
+  laufen unverändert, der Name wird alle sechs Stunden erneut versucht.
+  „Datenbank testen“ meldet fehlende Rechte daran nicht als Hindernis, nur in
+  der Logdatei; jeden anderen Fehler der Abfrage schon.
+- Die Arbeitsliste bekommt beim Start die Spalten `ersteller_id`,
+  `erstellt_von` und `anzeige_stand` (automatisch). Bereits eingelesene
+  Rechnungen bekommen den Ersteller schrittweise nachgetragen, nur lesend.
+
 ## [1.10.1] – 2026-12-21
 
 ### Behoben: Steuersatz der Position fehlte, keine Rechnung ging hinaus

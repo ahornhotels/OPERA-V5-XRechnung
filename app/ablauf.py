@@ -393,6 +393,7 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
             "city_ledger": float(r.get("city_ledger") or 0),
             "gastname": str(r.get("gastname") or "").strip(),
             "zimmer": str(r.get("zimmer") or "").strip(),
+            "ersteller_id": r.get("ersteller_id"),
             "name_id": int(r["name_id"]) if r.get("name_id") else None,
         }
         satz["firmenbezug"] = bezug
@@ -513,6 +514,7 @@ def einlesen(cfg: dict, tage: int | None = None) -> dict:
     zahlen["neu"] = neu
     store.protokoll("einlesen", bericht(zahlen))
     anzeige_nachholen(cfg)
+    namen_aufloesen(cfg)
     # Die Obergrenze gehoert HIER gemeldet, nicht nur auf der Seite des
     # Knopfes: Die Automatik liest ebenso ein, und dort sah es niemand.
     grenze = int(s.get("hoechstens", 10000))
@@ -528,8 +530,8 @@ ANZEIGE_JE_LAUF = 200
 
 
 def anzeige_nachholen(cfg: dict, hoechstens: int = ANZEIGE_JE_LAUF) -> int:
-    """Gast und Zimmer fuer Belege der Arbeitsliste nachholen, die noch nie
-    welche bekommen haben: vor 1.10.0 eingelesen und nicht mehr im
+    """Gast, Zimmer und Ersteller fuer Belege der Arbeitsliste nachholen, die
+    sie noch nicht haben: vor 1.10.0 bzw. 1.11.0 eingelesen und nicht mehr im
     Einlesefenster, oder von Hand aufgenommen ohne Firmenbezug.
 
     Bewusst NICHT ueber ein Einlesen mit groesserem Zeitraum: Das legte jede
@@ -552,6 +554,47 @@ def anzeige_nachholen(cfg: dict, hoechstens: int = ANZEIGE_JE_LAUF) -> int:
             store.gast_gelesen_vermerken(bill_no)
         erledigt += 1
     return erledigt
+
+
+# Ersteller, die sich nicht aufloesen liessen (keine Rechte, kein Eintrag in
+# APPLICATION$_USER): erst nach dieser Zeit wieder fragen — sonst lief bei
+# fehlendem Recht in jedem Automatiklauf eine Abfrage ins Leere.
+NAMEN_WARTEZEIT = timedelta(hours=6)
+_namen_versucht: dict[int, datetime] = {}
+
+
+def namen_aufloesen(cfg: dict) -> int:
+    """Voller Name fuer jeden Ersteller in der Arbeitsliste, der noch keinen hat.
+    Kostet je Lauf nur so viele Abfragen, wie Ersteller ohne Namen da sind —
+    nach dem ersten Lauf meist keine. Scheitert die Abfrage (Rechte), bleibt
+    die Nummer stehen und der naechste Lauf versucht es wieder.
+
+    Wirft NIE: Der Name ist reine Anzeige. Auch ein Fehler der lokalen
+    Arbeitsliste (gesperrt) darf Einlesen oder Aufnehmen nicht abbrechen."""
+    try:
+        return _namen_aufloesen(cfg)
+    except Exception:
+        log.warning("Namen der Ersteller nicht aufgeloest", exc_info=True)
+        return 0
+
+
+def _namen_aufloesen(cfg: dict) -> int:
+    jetzt_ = datetime.now()
+    ids = [i for i in store.ersteller_ohne_namen()
+           if jetzt_ - _namen_versucht.get(i, datetime.min) >= NAMEN_WARTEZEIT]
+    if not ids:
+        return 0
+    try:
+        namen = opera.benutzernamen(cfg, ids)
+    except Exception:
+        log.warning("Namen der Ersteller nicht lesbar", exc_info=True)
+        namen = {}
+    for i in ids:
+        if i not in namen:
+            _namen_versucht[i] = jetzt_
+    if namen:
+        store.namen_setzen(namen)
+    return len(namen)
 
 
 def _auffrischen(satz: dict, a: dict, s: dict, zahlen: dict, cfg: dict | None = None) -> None:
@@ -670,11 +713,13 @@ def aufnehmen(cfg: dict, bill_no: int) -> str:
         "city_ledger": float(r.get("city_ledger") or 0),
         "gastname": str(r.get("gastname") or "").strip(),
         "zimmer": str(r.get("zimmer") or "").strip(),
+        "ersteller_id": r.get("ersteller_id"),
         "name_id": int(r["name_id"]) if r.get("name_id") else None,
         "firmenbezug": r.get("firmenbezug") or "-",
     }
     if not store.rechnung_anlegen(satz, int(a.get("wartezeit_minuten", 120))):
         store.anzeige_nachtragen([r])
+        namen_aufloesen(cfg)
         return f"Rechnung {bill_no} steht bereits in der Arbeitsliste."
 
     gruende: list[str] = []
@@ -735,6 +780,9 @@ def aufnehmen(cfg: dict, bill_no: int) -> str:
     store.protokoll("aufgenommen",
                     "von Hand aus der Suche" + (f" — {'; '.join(gruende)}" if gruende else ""),
                     bill_no=satz["bill_no"])
+    # Erst NACH den Gruenden: Der Name ist nur Anzeige und darf nie dazwischen
+    # scheitern — sonst stuende der Beleg ohne Sichtpruefung als 'neu' da.
+    namen_aufloesen(cfg)
     return (f"Rechnung {bill_no} aufgenommen"
             + (" — sie steht in der Sichtprüfung: " + "; ".join(gruende) if gruende else "."))
 
